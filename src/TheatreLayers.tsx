@@ -5,13 +5,12 @@ interface TheatreLayersProps {
   mode: 'story' | 'game'
   storm?: boolean
   weather?: number
-  gust?: boolean
 }
 
 // Independent flat scenery pieces, like a paper theatre: foreground
 // branches, midground drifting leaves and storm clouds. No pointer input.
-export default function TheatreLayers({ mode, storm = false, weather, gust = false }: TheatreLayersProps) {
-  const windy = storm || gust
+export default function TheatreLayers({ mode, storm = false, weather }: TheatreLayersProps) {
+  const windy = storm
   const count = windy ? 9 : 4
   return (
     <div className={`theatre-layers theatre-${mode}${windy ? ' theatre-storm' : ''}`} aria-hidden="true">
