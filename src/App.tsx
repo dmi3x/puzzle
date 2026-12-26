@@ -482,9 +482,10 @@ function App() {
 
           <div className="solution-actions">
             <button type="button" className="solution-button primary-button"
-              onClick={() => requestSolution(false)}
+              onClick={hint ? stopSolution : () => requestSolution(false)}
+              aria-pressed={Boolean(hint)}
               disabled={won || pending || autoSolving || draggingId !== null}>
-              Hint <span aria-hidden="true">→</span>
+              {hint ? 'Hide hint' : 'Hint'} <span aria-hidden="true">{hint ? '×' : '→'}</span>
             </button>
             {pending || autoSolving ? (
               <button type="button" className="solution-button stop-button"
@@ -495,11 +496,6 @@ function App() {
                 disabled={won || draggingId !== null}>
                 Auto-solve <span aria-hidden="true">▶</span>
               </button>
-            )}
-            {hint && (
-              <button type="button" className="solution-button apply-button"
-                onClick={() => applyMove(hint)}
-                disabled={draggingId !== null}>Apply hint <span aria-hidden="true">↳</span></button>
             )}
           </div>
 
