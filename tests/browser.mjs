@@ -20,7 +20,6 @@ try {
   const page = await browser.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.route('https://u-stena.ru/**', route => route.abort())
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   const hint = page.getByRole('button', { name: /Hint/, exact: false }).first()
   await hint.click()
@@ -39,13 +38,14 @@ try {
 
   await page.getByRole('button', { name: 'Apply hint' }).click()
   await page.getByText('88 moves remaining', { exact: false }).waitFor()
+  assert.equal(await page.locator('.move-count').textContent(), '2')
 
   await page.getByRole('button', { name: /Auto-solve/ }).click()
   await page.waitForFunction(() => {
     const status = document.querySelector('.animation-status')?.textContent ?? ''
     const match = /^(\d+) moves remaining$/.exec(status)
     return match && Number(match[1]) < 88 && Number(match[1]) > 0
-  }, { timeout: 10000 })
+  }, undefined, { timeout: 10000 })
   console.log('Auto-solve advanced; stopping animation.')
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   const getPositions = () => page.locator('#game .item').evaluateAll(
@@ -59,6 +59,23 @@ try {
   await page.getByText('You did it!', { exact: false }).waitFor({ timeout: 60000 })
   assert.equal(await page.locator('#game .figure-3').evaluate(el => el.style.top), '264px')
   assert.equal(await page.locator('#game .figure-3').evaluate(el => el.style.left), '92px')
+  assert.ok(Number(await page.locator('.move-count').textContent()) >= 90)
+  await page.getByRole('button', { name: 'Restart game' }).click()
+  assert.equal(await page.locator('.move-count').textContent(), '0')
+  assert.equal(await page.locator('#game .figure-3').evaluate(el => el.style.top), '6px')
+  await page.setViewportSize({ width: 360, height: 780 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile layout must not overflow')
+  await page.getByRole('button', { name: 'Hint', exact: true }).click()
+  await page.getByText('90 moves remaining', { exact: false }).waitFor()
+  const mobileFrom = await page.locator('#game .highlight').boundingBox()
+  const mobileTo = await page.locator('#game .hint-target').boundingBox()
+  assert.ok(mobileFrom && mobileTo)
+  await page.mouse.move(mobileFrom.x + mobileFrom.width / 2, mobileFrom.y + mobileFrom.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(mobileTo.x + mobileTo.width / 2, mobileTo.y + mobileTo.height / 2, { steps: 8 })
+  await page.mouse.up()
+  await page.getByText('89 moves remaining', { exact: false }).waitFor()
+  assert.equal(await page.locator('.move-count').textContent(), '1')
   assert.deepEqual(errors, [], 'Browser errors')
   console.log('Browser hint, manual drag, apply hint, stop and auto-solve passed.')
 } finally {
