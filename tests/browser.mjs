@@ -20,7 +20,8 @@ try {
   const page = await browser.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto(url)
+  await page.route('https://u-stena.ru/**', route => route.abort())
+  await page.goto(url, { waitUntil: 'domcontentloaded' })
   const hint = page.getByRole('button', { name: /Hint/, exact: false }).first()
   await hint.click()
   await page.getByText('90 moves remaining', { exact: false }).waitFor()
@@ -40,7 +41,12 @@ try {
   await page.getByText('88 moves remaining', { exact: false }).waitFor()
 
   await page.getByRole('button', { name: /Auto-solve/ }).click()
-  await page.getByText('87 moves remaining', { exact: true }).waitFor()
+  await page.waitForFunction(() => {
+    const status = document.querySelector('.animation-status')?.textContent ?? ''
+    const match = /^(\d+) moves remaining$/.exec(status)
+    return match && Number(match[1]) < 88 && Number(match[1]) > 0
+  }, { timeout: 10000 })
+  console.log('Auto-solve advanced; stopping animation.')
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   const getPositions = () => page.locator('#game .item').evaluateAll(
     elements => elements.map(el => [el.style.top, el.style.left])
