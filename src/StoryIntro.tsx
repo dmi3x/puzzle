@@ -34,7 +34,7 @@ export default function StoryIntro({ onFinish }: { onFinish: () => void }) {
       <header className="story-header">
         <h1>Panda’s Way Home</h1>
         <button className="story-skip" type="button" onClick={() => setLeaving(true)}
-          disabled={leaving} autoFocus>Skip <span aria-hidden="true">→</span></button>
+          disabled={leaving} autoFocus>Start <span aria-hidden="true">→</span></button>
       </header>
       <div className="story-frame" data-scene={scene + 1}>
         {scenes.map((item, index) => (

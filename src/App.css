@@ -743,3 +743,28 @@
   .stork-ask img { flex-basis: 58px; }
   .stork-ask strong { display: inline-block; margin-right: 10px; }
 }
+
+/* This painted obstruction sits on the same 16:9 landscape plate in both
+   weather states. Only its lighting changes; the original art stays intact. */
+.bamboo-obstruction {
+  position: absolute;
+  z-index: 1;
+  bottom: -14px;
+  left: 50%;
+  width: max(calc(100vw + 28px), calc(177.777778vh + 49.777778px));
+  aspect-ratio: 16 / 9;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.bamboo-obstruction img {
+  position: absolute;
+  display: block;
+  width: 20%;
+  height: auto;
+  left: 62.4%;
+  bottom: 8%;
+  transition: filter 2.2s ease-in-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bamboo-obstruction img { transition: none; }
+}
