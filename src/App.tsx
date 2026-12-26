@@ -790,8 +790,8 @@ function App() {
           </div>
 
           <div className="solution-actions">
-            {adventure && (craneActive || craneLeaving) && (
-              <div className={'crane-card' + (craneLeaving ? ' crane-departure' : ' crane-arrival')}>
+            {adventure && (craneActive || craneLeaving || activeEvent === 'crane') && (
+              <div className={'crane-card' + (!craneActive ? ' crane-departure' : ' crane-arrival')}>
                 <img src={crane} alt="" draggable={false} />
                 <div>
                   <strong>{offer ? 'Need a hand?' : helpPending ? 'Finding a path…' : 'Follow me!'}</strong>

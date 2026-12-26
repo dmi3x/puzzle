@@ -229,6 +229,7 @@ try {
   await provokeCrane()
   await page.getByRole('button', { name: 'Not now', exact: true }).click()
   await page.locator('.crane-card').waitFor({ state: 'detached' })
+  await page.waitForFunction(() => !document.querySelector('.puzzle-page')?.dataset.adventureEvent)
   await page.getByRole('button', { name: 'Restart game' }).click()
   await provokeCrane()
   await page.getByRole('button', { name: 'Show 4 moves', exact: true }).click()
@@ -257,6 +258,7 @@ try {
     if (turn === 4) {
       await target.waitFor({ state: 'detached' })
       await page.locator('.crane-card').waitFor({ state: 'detached' })
+  await page.waitForFunction(() => !document.querySelector('.puzzle-page')?.dataset.adventureEvent)
     }
     if (turn === 8) {
       await page.locator('.panda-happy').waitFor()
@@ -337,6 +339,7 @@ try {
   await page.getByRole('button', { name: /Hide help/ }).click()
   await page.clock.fastForward(500)
   await page.locator('.crane-card').waitFor({ state: 'detached' })
+  await page.waitForFunction(() => !document.querySelector('.puzzle-page')?.dataset.adventureEvent)
   // Once crane departure finishes, ambient gusts can resume.
   await page.clock.fastForward(27000)
   await page.locator('.board-wind').waitFor()
