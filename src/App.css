@@ -107,3 +107,19 @@
   margin: 0;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
 }
+
+.solution-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.hint-target {
+  position: absolute;
+  pointer-events: none;
+  border: 2px dashed #234600;
+  box-shadow: 0 0 0 2px #fff, inset 0 0 0 2px #fff;
+  background: rgba(180, 255, 82, 0.25);
+}
