@@ -34,13 +34,19 @@ try {
   assert.ok(origin)
   const cx = origin.x + origin.width / 2
   const cy = origin.y + origin.height / 2
+  const controls = page.locator('.mode-switch button, .solution-container button')
+  const controlStates = () => controls.evaluateAll(buttons => buttons.map(button => button.disabled))
+  const beforeDragControls = await controlStates()
   await page.mouse.move(cx, cy)
   await page.mouse.down()
+  await page.locator('#game.is-dragging').waitFor()
+  assert.deepEqual(await controlStates(), beforeDragControls, 'drag must not disable controls')
   await page.mouse.move(cx + 86, cy, { steps: 8 })
   assert.equal(await cornerPiece.evaluate(el => el.style.left), '92px', 'must not pass through adjacent block')
   await page.mouse.move(cx, cy, { steps: 8 })
   await page.mouse.move(cx, cy + 86, { steps: 8 })
   await page.mouse.move(cx + 86, cy + 86, { steps: 8 })
+  assert.deepEqual(await controlStates(), beforeDragControls, 'controls must stay visually stable during a drag')
   await page.mouse.up()
   assert.equal(await cornerPiece.evaluate(el => el.style.top), '350px')
   assert.equal(await cornerPiece.evaluate(el => el.style.left), '178px')
@@ -204,7 +210,7 @@ try {
       return null
     })
     assert.ok(blocked)
-    for (let n = 0; n < 3; n++) {
+    for (let n = 0; n < 5; n++) {
       const rect = await page.locator('[data-piece-id="' + blocked.id + '"]').boundingBox()
       assert.ok(rect)
       const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
@@ -216,13 +222,14 @@ try {
   }
   const blockedPiece = page.locator('[data-piece-id="7"]')
   const provokeCrane = async () => {
-    for (let n = 0; n < 3; n++) {
+    for (let n = 0; n < 5; n++) {
       const rect = await blockedPiece.boundingBox()
       assert.ok(rect)
       await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
       await page.mouse.down()
       await page.mouse.move(rect.x + rect.width / 2 + 86, rect.y + rect.height / 2, { steps: 8 })
       await page.mouse.up()
+      if (n < 4) assert.equal(await page.locator('.crane-card').count(), 0, 'crane should not arrive too early')
     }
     await page.getByText('Need a hand?', { exact: true }).waitFor()
   }
@@ -230,6 +237,8 @@ try {
   await page.getByRole('button', { name: 'Not now', exact: true }).click()
   await page.locator('.crane-card').waitFor({ state: 'detached' })
   await page.waitForFunction(() => !document.querySelector('.puzzle-page')?.dataset.adventureEvent)
+  await blockedOnCurrentBoard()
+  assert.equal(await page.locator('.crane-card').count(), 0, 'crane must respect its longer cooldown')
   await page.getByRole('button', { name: 'Restart game' }).click()
   await provokeCrane()
   await page.getByRole('button', { name: 'Show 4 moves', exact: true }).click()
@@ -238,16 +247,23 @@ try {
   const optimal = solvePuzzle(initialPieces)
   assert.ok(optimal)
   const adventurePositions = [await getPositions()]
+  // Exercise the strongest gust deterministically; unit tests cover the other strengths.
+  await page.evaluate(() => { window.savedRandom = Math.random; Math.random = () => .99 })
   for (let turn = 1; turn <= 16; turn++) {
     const move = optimal[turn - 1]
     const source = await page.locator('[data-piece-id="' + move.id + '"]').boundingBox()
     assert.ok(source)
     const x = source.x + source.width / 2, y = source.y + source.height / 2
+    const controlSnapshot = await controlStates()
     await page.mouse.move(x, y)
     await page.mouse.down()
+    await page.locator('#game.is-dragging').waitFor()
+    const faceClass = await page.locator('.panda-mark').getAttribute('class')
     for (const point of move.path) {
       await page.mouse.move(x + (point.col - move.fromCol) * 86, y + (point.row - move.fromRow) * 86, { steps: 8 })
     }
+    assert.equal(await page.locator('.panda-mark').getAttribute('class'), faceClass, 'panda expression stays fixed throughout drag')
+    assert.deepEqual(await controlStates(), controlSnapshot, 'controls stay enabled during adventure drag')
     await page.mouse.up()
     assert.equal(Number(await page.locator('.move-count').textContent()), turn)
     adventurePositions.push(await getPositions())
@@ -266,7 +282,7 @@ try {
     }
     if (turn === 14) {
       await page.locator('.lightning-marked').first().waitFor()
-      // The crane's old cooldown has expired, but the live lightning owns the event slot.
+      // Repeated blocked attempts cannot start another event during lightning.
       await blockedOnCurrentBoard()
       assert.equal(await page.locator('.crane-card').count(), 0)
       assert.equal(await page.locator('.puzzle-page').getAttribute('data-adventure-event'), 'lightning')
@@ -286,11 +302,13 @@ try {
   assert.equal(await page.locator('.wind-ribbon').count(), 4)
   assert.equal(await page.locator('.crane-card, .board-lightning, .lightning-marked').count(), 0)
   await page.getByText('The gust has passed.', { exact: false }).waitFor({ timeout: 10000 })
-  assert.deepEqual(await getPositions(), adventurePositions[14], 'storm must exactly reverse last two moves')
+  assert.equal(await page.locator('.puzzle-page').getAttribute('data-rewind-count'), '5')
+  assert.deepEqual(await getPositions(), adventurePositions[11], 'strongest storm must exactly reverse five moves')
+  await page.evaluate(() => { Math.random = window.savedRandom })
   assert.equal(await page.locator('.move-count').textContent(), '16')
-  await page.waitForFunction(() => Math.abs(Number(document.querySelector('.weather-backdrop').style.opacity) - Math.pow((67 / 81 - .18) / .82, .72)) < .001)
+  await page.waitForFunction(() => Math.abs(Number(document.querySelector('.weather-backdrop').style.opacity) - Math.pow((70 / 81 - .18) / .82, .72)) < .001)
   // A regained step after a storm is still positive progress, even if the historical best was better.
-  const recoveredMove = optimal[14]
+  const recoveredMove = optimal[11]
   const recoveredPiece = await page.locator('[data-piece-id="' + recoveredMove.id + '"]').boundingBox()
   assert.ok(recoveredPiece)
   const rx = recoveredPiece.x + recoveredPiece.width / 2, ry = recoveredPiece.y + recoveredPiece.height / 2
@@ -334,7 +352,7 @@ try {
   assert.equal(await page.locator('.puzzle-page').getAttribute('data-adventure-event'), 'crane')
   assert.equal(await page.locator('.board-lightning, .lightning-marked').count(), 0)
   // A quiet interval cannot start an ambient gust while help is active.
-  await page.clock.fastForward(27000)
+  await page.clock.fastForward(76000)
   assert.equal(await page.locator('.board-wind').count(), 0)
   await page.getByRole('button', { name: /Hide help/ }).click()
   await page.clock.fastForward(500)
