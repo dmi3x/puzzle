@@ -1,9 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
 import './App.css'
-
-const H = 1
-const V = 2
-const HV = 3
+import { H, V, HV, PANDA_ID, initialPieces } from './solver'
+import type { GridPiece, Move, PieceConfig, SolverResponse } from './solver'
 
 const SIZE = 80
 const BORDER = 2
@@ -12,33 +10,12 @@ const GRID_SIZE = SIZE + BORDER * 2 + MARGIN
 const GRID_OFFSET = MARGIN + BORDER * 2 // First valid grid position (6px)
 const RECTANGLE = SIZE * 2 + BORDER * 2 + MARGIN
 
-interface PieceConfig {
-  id: number
-  row: number
-  col: number
-  type: number | null
-  text: string
-}
-
 interface PiecePosition {
   top: number
   left: number
   width: number
   height: number
 }
-
-const initialPieces: PieceConfig[] = [
-  { id: 1, row: 1, col: 1, type: V, text: '\u{1f33f}' },
-  { id: 2, row: 1, col: 2, type: HV, text: '\u{1f43c}' },
-  { id: 3, row: 1, col: 4, type: V, text: '\u{1f33f}' },
-  { id: 4, row: 3, col: 1, type: V, text: '\u{1f33f}' },
-  { id: 5, row: 3, col: 4, type: V, text: '\u{1f33f}' },
-  { id: 6, row: 3, col: 2, type: H, text: '\u{1f343}' },
-  { id: 7, row: 4, col: 2, type: null, text: '\u{1f98b}' },
-  { id: 8, row: 4, col: 3, type: null, text: '\u{1f99c}' },
-  { id: 9, row: 5, col: 1, type: null, text: '\u{1f98e}' },
-  { id: 10, row: 5, col: 4, type: null, text: '\u{1f41b}' },
-]
 
 function calculatePosition(row: number, col: number, type: number | null): PiecePosition {
   let width = SIZE
@@ -85,9 +62,10 @@ interface PieceProps {
   position: PiecePosition
   onDragStart: (id: number, e: React.MouseEvent | React.TouchEvent) => void
   zIndex: number
+  highlighted: boolean
 }
 
-function Piece({ config, position, onDragStart, zIndex }: PieceProps) {
+function Piece({ config, position, onDragStart, zIndex, highlighted }: PieceProps) {
   const handleMouseDown = (e: React.MouseEvent) => {
     e.preventDefault()
     onDragStart(config.id, e)
@@ -99,7 +77,7 @@ function Piece({ config, position, onDragStart, zIndex }: PieceProps) {
 
   return (
     <div
-      className={`item figure-${config.type}`}
+      className={`item figure-${config.type}${highlighted ? ' highlight' : ''}`}
       style={{
         top: position.top,
         left: position.left,
@@ -124,6 +102,12 @@ function App() {
     return map
   })
 
+  const [solution, setSolution] = useState<Move[]>([])
+  const [pending, setPending] = useState(false)
+  const [autoSolving, setAutoSolving] = useState(false)
+  const [message, setMessage] = useState('')
+  const workerRef = useRef<Worker | null>(null)
+
   const [draggingId, setDraggingId] = useState<number | null>(null)
   const [zIndices, setZIndices] = useState<Map<number, number>>(() => {
     const map = new Map<number, number>()
@@ -136,6 +120,88 @@ function App() {
   const dragStartRef = useRef<{ x: number; y: number; startPos: PiecePosition } | null>(null)
   const gameRef = useRef<HTMLDivElement>(null)
   const maxZIndexRef = useRef(initialPieces.length)
+
+  const panda = positions.get(PANDA_ID)!
+  const won = panda.top === GRID_OFFSET + 3 * GRID_SIZE &&
+    panda.left === GRID_OFFSET + GRID_SIZE
+  const hint = !autoSolving ? solution[0] : undefined
+
+  const stopSolution = useCallback(() => {
+    workerRef.current?.terminate()
+    workerRef.current = null
+    setPending(false)
+    setAutoSolving(false)
+    setSolution([])
+    setMessage('')
+  }, [])
+
+  useEffect(() => () => workerRef.current?.terminate(), [])
+
+  const requestSolution = (auto: boolean) => {
+    if (pending || autoSolving || draggingId !== null || won) return
+    setSolution([])
+    setMessage('')
+    const board: GridPiece[] = initialPieces.map(piece => {
+      const position = positions.get(piece.id)!
+      return {
+        id: piece.id,
+        type: piece.type,
+        row: 1 + (position.top - GRID_OFFSET) / GRID_SIZE,
+        col: 1 + (position.left - GRID_OFFSET) / GRID_SIZE,
+      }
+    })
+    setPending(true)
+    try {
+      const worker = new Worker(new URL('./solver.worker.ts', import.meta.url), { type: 'module' })
+      workerRef.current = worker
+      const finish = () => {
+        worker.terminate()
+        workerRef.current = null
+        setPending(false)
+      }
+      worker.onmessage = (event: MessageEvent<SolverResponse>) => {
+        if (workerRef.current !== worker) return
+        finish()
+        if ('error' in event.data) {
+          setMessage('Could not calculate a solution.')
+        } else if (event.data.moves === null) {
+          setMessage('No solution found for this position.')
+        } else {
+          setSolution(event.data.moves)
+          setAutoSolving(auto && event.data.moves.length > 0)
+        }
+      }
+      worker.onerror = () => {
+        if (workerRef.current !== worker) return
+        finish()
+        setMessage('Could not calculate a solution.')
+      }
+      worker.postMessage(board)
+    } catch {
+      stopSolution()
+      setMessage('Could not calculate a solution.')
+    }
+  }
+
+  const applyMove = useCallback((move: Move) => {
+    setPositions(prev => {
+      const next = new Map(prev)
+      const config = initialPieces.find(p => p.id === move.id)!
+      next.set(move.id, calculatePosition(move.row, move.col, config.type))
+      return next
+    })
+    setSolution(prev => prev.slice(1))
+  }, [])
+
+  useEffect(() => {
+    if (!autoSolving) return
+    if (solution.length === 0) {
+      setAutoSolving(false)
+      return
+    }
+    const timer = window.setTimeout(() => applyMove(solution[0]), 350)
+    return () => window.clearTimeout(timer)
+  }, [autoSolving, solution, applyMove])
 
   const getPieceConfig = useCallback((id: number) => {
     return initialPieces.find((p) => p.id === id)!
@@ -196,8 +262,10 @@ function App() {
 
   const handleDragStart = useCallback(
     (id: number, e: React.MouseEvent | React.TouchEvent) => {
+      if (autoSolving || pending || draggingId !== null) return
       const pos = positions.get(id)
       if (!pos) return
+      setMessage('')
 
       let clientX: number, clientY: number
       if ('touches' in e) {
@@ -222,7 +290,7 @@ function App() {
         return newMap
       })
     },
-    [positions]
+    [positions, autoSolving, pending, draggingId]
   )
 
   const handleDragMove = useCallback(
@@ -299,9 +367,23 @@ function App() {
   )
 
   const handleDragEnd = useCallback(() => {
+    if (draggingId !== null && dragStartRef.current) {
+      const current = positions.get(draggingId)!
+      const start = dragStartRef.current.startPos
+      if (current.top !== start.top || current.left !== start.left) {
+        const nextMove = solution[0]
+        if (nextMove?.id === draggingId &&
+          current.top === GRID_OFFSET + (nextMove.row - 1) * GRID_SIZE &&
+          current.left === GRID_OFFSET + (nextMove.col - 1) * GRID_SIZE) {
+          setSolution(prev => prev.slice(1))
+        } else {
+          setSolution([])
+        }
+      }
+    }
     setDraggingId(null)
     dragStartRef.current = null
-  }, [])
+  }, [draggingId, positions, solution])
 
   useEffect(() => {
     if (draggingId !== null) {
@@ -309,12 +391,14 @@ function App() {
       window.addEventListener('mouseup', handleDragEnd)
       window.addEventListener('touchmove', handleDragMove, { passive: false })
       window.addEventListener('touchend', handleDragEnd)
+      window.addEventListener('touchcancel', handleDragEnd)
 
       return () => {
         window.removeEventListener('mousemove', handleDragMove)
         window.removeEventListener('mouseup', handleDragEnd)
         window.removeEventListener('touchmove', handleDragMove)
         window.removeEventListener('touchend', handleDragEnd)
+        window.removeEventListener('touchcancel', handleDragEnd)
       }
     }
   }, [draggingId, handleDragMove, handleDragEnd])
@@ -330,13 +414,52 @@ function App() {
             position={positions.get(piece.id)!}
             onDragStart={handleDragStart}
             zIndex={zIndices.get(piece.id) || 0}
+            highlighted={hint?.id === piece.id}
           />
         ))}
+        {hint && (
+          <div
+            className="hint-target"
+            aria-hidden="true"
+            style={{
+              ...calculatePosition(hint.row, hint.col, getPieceConfig(hint.id).type),
+              zIndex: maxZIndexRef.current + 1,
+            }}
+          />
+        )}
       </div>
       <div className="solution-container">
-        <button className="solution-button" disabled>
-          🚫 Auto-solve is disabled
-        </button>
+        <div className="solution-actions">
+          <button className="solution-button" onClick={() => requestSolution(false)}
+            disabled={won || pending || autoSolving || draggingId !== null}>
+            💡 Hint
+          </button>
+          <button className="solution-button" onClick={() => requestSolution(true)}
+            disabled={won || pending || autoSolving || draggingId !== null}>
+            ▶ Auto-solve
+          </button>
+          {(pending || autoSolving) && (
+            <button className="solution-button stop-button" onClick={stopSolution}>Stop</button>
+          )}
+          {hint && (
+            <button className="solution-button" onClick={() => applyMove(hint)}
+              disabled={draggingId !== null}>Apply hint</button>
+          )}
+        </div>
+        <div aria-live="polite">
+          {won ? <p className="animation-status">🐼 You did it!</p>
+            : pending ? <p className="animation-status">Calculating solution…</p>
+            : autoSolving ? <p className="animation-status">{solution.length} moves remaining</p>
+            : hint ? (
+              <p className="animation-status">
+                Move {getPieceConfig(hint.id).text}{' '}
+                {hint.row < hint.fromRow ? '↑ up' : hint.row > hint.fromRow ? '↓ down'
+                  : hint.col < hint.fromCol ? '← left' : '→ right'}{' '}
+                {Math.abs(hint.row - hint.fromRow) + Math.abs(hint.col - hint.fromCol)}
+                {' · '}{solution.length} moves remaining
+              </p>
+            ) : message ? <p className="animation-status">{message}</p> : null}
+        </div>
       </div>
     </>
   )

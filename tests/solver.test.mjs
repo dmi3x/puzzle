@@ -1,0 +1,114 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { initialPieces, solvePuzzle, isSolved } from '../.solver-test/solver.js'
+
+// Independent rectangle/cell-based oracle. Mirrors the game's 4 x 5
+// board, straight drag and intermediate collision constraints, without
+// sharing the solver's bit masks, hashing or neighbor-generation code.
+const clone = board => board.map(piece => ({ ...piece }))
+const w = p => p.type === 1 || p.type === 3 ? 2 : 1
+const h = p => p.type === 2 || p.type === 3 ? 2 : 1
+function canPlace(board, p, row, col) {
+  if (row < 1 || col < 1 || row + h(p) > 6 || col + w(p) > 5) return false
+  return board.every(q => q.id === p.id ||
+    row + h(p) <= q.row || q.row + h(q) <= row ||
+    col + w(p) <= q.col || q.col + w(q) <= col)
+}
+function apply(board, move) {
+  const piece = board.find(p => p.id === move.id)
+  assert.ok(piece, 'unknown piece')
+  assert.equal(piece.row, move.fromRow)
+  assert.equal(piece.col, move.fromCol)
+  const dy = move.row - piece.row
+  const dx = move.col - piece.col
+  assert.ok((dy === 0) !== (dx === 0), 'not one straight drag')
+  for (let n = 1; n <= Math.abs(dx) + Math.abs(dy); n++) {
+    assert.ok(canPlace(board, piece, piece.row + Math.sign(dy) * n,
+      piece.col + Math.sign(dx) * n), 'collision or out of bounds')
+  }
+  piece.row = move.row
+  piece.col = move.col
+}
+function replay(start, path) {
+  assert.ok(path, 'expected a solution')
+  const board = clone(start)
+  for (const move of path) apply(board, move)
+  const panda = board.find(p => p.id === 2)
+  assert.equal(panda.row, 4)
+  assert.equal(panda.col, 2)
+  assert.ok(isSolved(board))
+  return board
+}
+function neighbors(board) {
+  const moves = []
+  for (const p of board) {
+    for (const [dy, dx] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (let n = 1; canPlace(board, p, p.row + dy * n, p.col + dx * n); n++) {
+        moves.push({ id: p.id, fromRow: p.row, fromCol: p.col, row: p.row + dy * n, col: p.col + dx * n })
+      }
+    }
+  }
+  return moves
+}
+
+test('initial layout: all 90 straight drags are legal and reach the exit', () => {
+  const board = clone(initialPieces)
+  const before = clone(board)
+  const started = performance.now()
+  const solution = solvePuzzle(board)
+  console.log('Initial solve: %d moves in %d ms', solution.length, Math.round(performance.now() - started))
+  assert.equal(solution.length, 90)
+  replay(board, solution)
+  assert.deepEqual(board, before, 'solver must not mutate input')
+})
+
+test('solution from intermediate positions, including already solved', () => {
+  const board = clone(initialPieces)
+  const solution = solvePuzzle(board)
+  for (let i = 0; i < solution.length; i++) {
+    if (i % 9 === 0 || i === solution.length - 1) {
+      const remaining = solvePuzzle(board)
+      assert.equal(remaining.length, solution.length - i)
+      replay(board, remaining)
+    }
+    apply(board, solution[i])
+  }
+  assert.deepEqual(solvePuzzle(board), [])
+})
+
+test('arbitrary legal player moves and differently labeled equal-size blocks', () => {
+  let seed = 193925
+  const random = max => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed % max
+  }
+  for (let trial = 0; trial < 20; trial++) {
+    const board = clone(initialPieces)
+    // Swapping the identities, not the geometry, must still produce a
+    // path using the correct real piece ID at every step.
+    ;[board[0].id, board[2].id] = [board[2].id, board[0].id]
+    ;[board[6].id, board[9].id] = [board[9].id, board[6].id]
+    for (let step = 0; step < 20 + trial * 3; step++) {
+      const moves = neighbors(board)
+      apply(board, moves[random(moves.length)])
+    }
+    replay(board, solvePuzzle(board))
+  }
+})
+
+test('impossible and invalid layouts are distinguished', () => {
+  const blocked = [{ id: 2, row: 1, col: 2, type: 3 }]
+  for (let row = 1; row <= 5; row++) {
+    for (let col = 1; col <= 4; col++) {
+      if (row <= 2 && (col === 2 || col === 3)) continue
+      blocked.push({ id: 100 + row * 4 + col, row, col, type: null })
+    }
+  }
+  assert.equal(solvePuzzle(blocked), null)
+  const overlapping = clone(initialPieces)
+  overlapping[0].col = 2
+  assert.throws(() => solvePuzzle(overlapping), /Invalid puzzle layout/)
+  const outOfBounds = clone(initialPieces)
+  outOfBounds[0].row = 5
+  assert.throws(() => solvePuzzle(outOfBounds), /Invalid puzzle layout/)
+})
