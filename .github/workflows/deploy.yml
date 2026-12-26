@@ -35,6 +35,24 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Publish the separately maintained experiment under /calm/, never over the root game.
+      - name: Checkout calm preview
+        uses: actions/checkout@v4
+        with:
+          ref: experiment/calm-companion
+          path: calm-preview-source
+
+      - name: Build calm preview
+        working-directory: calm-preview-source
+        run: |
+          npm ci
+          npm run build
+
+      - name: Add preview under its own path
+        run: |
+          mkdir -p dist/calm
+          cp -a calm-preview-source/dist/. dist/calm/
+
       - name: Setup Pages
         uses: actions/configure-pages@v4
 
