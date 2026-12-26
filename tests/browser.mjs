@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { chromium } from 'playwright'
+import { chromium } from '../.browser-test/node_modules/playwright/index.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const server = spawn(process.execPath, [
