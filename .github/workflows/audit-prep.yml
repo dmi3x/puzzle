@@ -1,0 +1,25 @@
+name: Prepare dependency updates
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: |
+          npm audit fix --package-lock-only --ignore-scripts || true
+          npm audit --json > /tmp/audit.json || true
+          cat /tmp/audit.json
+          echo LOCKFILE_BEGIN
+          gzip -c package-lock.json | base64 -w 76
+          echo LOCKFILE_END
+          echo PACKAGE_BEGIN
+          cat package.json
+          echo PACKAGE_END
