@@ -30,12 +30,19 @@ export const initialPieces: PieceConfig[] = [
   { id: 10, row: 5, col: 4, type: null, text: '\u{1f41b}' },
 ]
 
+export interface GridPoint {
+  row: number
+  col: number
+}
+
 export interface Move {
   id: number
   fromRow: number
   fromCol: number
   row: number
   col: number
+  // Consecutive orthogonal, collision-free anchors (excluding the start).
+  path: GridPoint[]
 }
 
 export type SolverResponse = { moves: Move[] | null } | { error: string }
@@ -85,7 +92,7 @@ interface SearchNode {
 // equally shaped blocks does not change legal moves or the goal.
 // Each queue entry nevertheless retains its actual piece identities,
 // so the reconstructed path never swaps emojis or teleports blocks.
-// Each edge is one straight drag, possibly across multiple free cells.
+// Each edge is a continuous drag of one piece, including legal turns.
 export function solvePuzzle(pieces: readonly GridPiece[]): Move[] | null {
   const panda = pieces.findIndex(piece => piece.id === PANDA_ID && piece.type === HV)
   if (panda === -1 || new Set(pieces.map(p => p.id)).size !== pieces.length) {
@@ -136,22 +143,40 @@ export function solvePuzzle(pieces: readonly GridPiece[]): Move[] | null {
       const col = anchor % BOARD_COLS
       const shape = masks[types[i]]
       const others = occupied ^ shape[anchor]
-      for (const [dy, dx] of directions) {
-        for (let length = 1; ; length++) {
-          const y = row + dy * length
-          const x = col + dx * length
-          if (y < 0 || y >= BOARD_ROWS || x < 0 || x >= BOARD_COLS) break
-          const target = y * BOARD_COLS + x
-          if (!shape[target] || (shape[target] & others)) break
+      // Explore all positions reachable while holding this one piece.
+      // Other pieces remain stationary, so a connected path is a legal
+      // single gesture even if it turns a corner.
+      const parents = new Int8Array(CELL_COUNT).fill(-2)
+      parents[anchor] = -1
+      const reachable = [anchor]
+      for (let cursor = 0; cursor < reachable.length; cursor++) {
+        const here = reachable[cursor]
+        const y = Math.floor(here / BOARD_COLS)
+        const x = here % BOARD_COLS
+        for (const [dy, dx] of directions) {
+          const ny = y + dy
+          const nx = x + dx
+          if (ny < 0 || ny >= BOARD_ROWS || nx < 0 || nx >= BOARD_COLS) continue
+          const target = ny * BOARD_COLS + nx
+          if (parents[target] !== -2 || !shape[target] || (shape[target] & others)) continue
+          parents[target] = here
+          reachable.push(target)
+
           const next = current.anchors.slice()
           next[i] = target
           const nextKey = key(next)
           if (visited.has(nextKey)) continue
           visited.add(nextKey)
+          const path: GridPoint[] = []
+          for (let cell = target; cell !== anchor; cell = parents[cell]) {
+            path.push({ row: Math.floor(cell / BOARD_COLS) + 1, col: cell % BOARD_COLS + 1 })
+          }
+          path.reverse()
           queue.push({
             anchors: next,
             parent: head,
-            move: { id: pieces[i].id, fromRow: row + 1, fromCol: col + 1, row: y + 1, col: x + 1 },
+            move: { id: pieces[i].id, fromRow: row + 1, fromCol: col + 1,
+              row: ny + 1, col: nx + 1, path },
           })
         }
       }
