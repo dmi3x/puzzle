@@ -16,6 +16,8 @@ const GRID_SIZE = SIZE + BORDER * 2 + MARGIN
 const GRID_OFFSET = MARGIN + BORDER * 2 // First valid grid position (6px)
 const RECTANGLE = SIZE * 2 + BORDER * 2 + MARGIN
 
+type AdventureEvent = 'crane' | 'lightning' | 'gust' | 'storm'
+
 interface PiecePosition {
   top: number
   left: number
@@ -158,6 +160,23 @@ function App() {
   const [mood, setMood] = useState<'calm' | 'happy' | 'worried'>('calm')
   const [distance, setDistance] = useState<number | null>(null)
   const [ambientGust, setAmbientGust] = useState(false)
+  const [activeEvent, setActiveEvent] = useState<AdventureEvent | null>(null)
+  const activeEventRef = useRef<AdventureEvent | null>(null)
+  const lightningStartedAt = useRef(0)
+  const [lightningConsumed, setLightningConsumed] = useState(false)
+  // Synchronous ownership prevents callbacks in the same render (worker, timer,
+  // drag-end) from starting two events before React commits state.
+  const claimEvent = useCallback((kind: AdventureEvent) => {
+    if (activeEventRef.current !== null) return false
+    activeEventRef.current = kind
+    setActiveEvent(kind)
+    return true
+  }, [])
+  const releaseEvent = useCallback((kind: AdventureEvent) => {
+    if (activeEventRef.current !== kind) return
+    activeEventRef.current = null
+    setActiveEvent(null)
+  }, [])
   const [event, setEvent] = useState<'lightning' | 'wind' | 'rewind' | 'afterwind' | null>(null)
   const [clues, setClues] = useState<Map<number, string>>(new Map())
   const [rewind, setRewind] = useState<Move[]>([])
@@ -202,20 +221,20 @@ function App() {
   const hint = !autoSolving && !weatherBusy && (!adventure || adviceLeft > 0) ? solution[0] : undefined
   const craneActive = adventure && !won && (offer || helpPending || Boolean(hint))
   const offerCrane = useCallback(() => {
-    if ((turnRef.current < nextOfferTurn.current && Date.now() < nextOfferAt.current) || craneWasActive.current) return
+    if ((turnRef.current < nextOfferTurn.current && Date.now() < nextOfferAt.current) || craneWasActive.current || !claimEvent('crane')) return
     nextOfferTurn.current = turnRef.current + 8
     nextOfferAt.current = Date.now() + 25000
     setOffer(true)
-  }, [])
+  }, [claimEvent])
   const dismissCrane = () => { setOffer(false); blockedRef.current = 0 }
   useEffect(() => {
     if (craneActive) { craneWasActive.current = true; setCraneLeaving(false); return }
     if (!craneWasActive.current) return
     craneWasActive.current = false
     setCraneLeaving(true)
-    const timer = window.setTimeout(() => setCraneLeaving(false), 480)
+    const timer = window.setTimeout(() => { setCraneLeaving(false); releaseEvent('crane') }, 480)
     return () => window.clearTimeout(timer)
-  }, [craneActive])
+  }, [craneActive, releaseEvent])
 
   const stopSolution = useCallback(() => {
     workerRef.current?.terminate()
@@ -249,6 +268,9 @@ function App() {
     setShowFinal(false)
     setOffer(false)
     setAmbientGust(false)
+    activeEventRef.current = null
+    setActiveEvent(null)
+    setLightningConsumed(false)
     setMood('calm')
     setDistance(null)
     setEvent(null)
@@ -280,7 +302,10 @@ function App() {
     setOffer(false)
     setHelpPending(adventure && !auto)
     setClues(new Map())
-    if (auto) { setEvent(null); setAdviceLeft(0); historyRef.current = []; lightningRef.current = false; lightningMoveRef.current = null }
+    if (auto) {
+      setEvent(null); setAdviceLeft(0); historyRef.current = []; lightningRef.current = false; lightningMoveRef.current = null
+      setAmbientGust(false); releaseEvent('lightning'); releaseEvent('gust'); releaseEvent('storm')
+    }
     setSolution([])
     setAutoStep(0)
     setMessage('')
@@ -357,7 +382,7 @@ function App() {
   // Background analysis is independent of the requested hint, and only uses settled boards.
   useEffect(() => {
     if (!adventure || showIntro || draggingId !== null || weatherBusy || autoSolving) return
-    if (won) { setDistance(0); setMood('happy'); setOffer(false); setClues(new Map()); setEvent(null); return }
+    if (won) { setDistance(0); setMood('happy'); setOffer(false); setClues(new Map()); setEvent(null); setAmbientGust(false); releaseEvent('lightning'); releaseEvent('gust'); releaseEvent('storm'); return }
     const board = initialPieces.map(piece => {
       const position = positions.get(piece.id)!
       return { id: piece.id, type: piece.type, row: 1 + (position.top - GRID_OFFSET) / GRID_SIZE,
@@ -387,7 +412,7 @@ function App() {
       }
       // Establish the latest settled distance even after rewinds or interrupted auto-solve.
       progress.previous = count
-      if (lightningRef.current && route.length) {
+      if (activeEventRef.current === 'lightning' && lightningRef.current && route.length) {
         lightningRef.current = false
         const firstMove = route[0]
         lightningMoveRef.current = firstMove
@@ -403,7 +428,7 @@ function App() {
     worker.onerror = () => worker.terminate()
     worker.postMessage(board)
     return () => { active = false; worker.terminate() }
-  }, [adventure, showIntro, positions, draggingId, weatherBusy, autoSolving, won, offerCrane])
+  }, [adventure, showIntro, positions, draggingId, weatherBusy, autoSolving, won, offerCrane, releaseEvent])
 
   // The storm replays the last two completed manual gestures backwards.
   // Every anchor was already visited legally, so no tile can teleport or overlap.
@@ -431,22 +456,35 @@ function App() {
   }, [event, rewind, rewindStep])
 
   useEffect(() => {
-    if (event !== 'lightning' && event !== 'afterwind') return
-    const timer = window.setTimeout(() => setEvent(null), 4200)
+    if (event === 'afterwind') {
+      const timer = window.setTimeout(() => { setEvent(null); releaseEvent('storm') }, 4200)
+      return () => window.clearTimeout(timer)
+    }
+    if (event !== 'lightning') return
+    // A clue lasts until a successful gesture, or at most 12 seconds.
+    // Even if consumed immediately, finish the local lightning animation.
+    const duration = Math.max(0, (lightningConsumed ? 1000 : 12000) - (Date.now() - lightningStartedAt.current))
+    const timer = window.setTimeout(() => {
+      lightningRef.current = false
+      lightningMoveRef.current = null
+      setClues(new Map())
+      setEvent(null)
+      releaseEvent('lightning')
+    }, duration)
     return () => window.clearTimeout(timer)
-  }, [event])
+  }, [event, lightningConsumed, releaseEvent])
 
   // Brief ambient gusts after a quiet interval never change the puzzle.
   useEffect(() => {
-    if (!adventure || showIntro || won || weatherBusy || autoSolving || event !== null || (distance ?? 81) <= 30) return
-    const timer = window.setTimeout(() => setAmbientGust(true), 26000)
+    if (!adventure || showIntro || won || pending || autoSolving || activeEvent !== null || (distance ?? 81) <= 30) return
+    const timer = window.setTimeout(() => { if (claimEvent('gust')) setAmbientGust(true) }, 26000)
     return () => window.clearTimeout(timer)
-  }, [adventure, showIntro, won, weatherBusy, autoSolving, event, ambientGust, distance])
+  }, [adventure, showIntro, won, pending, autoSolving, activeEvent, distance, claimEvent])
   useEffect(() => {
     if (!ambientGust) return
-    const timer = window.setTimeout(() => setAmbientGust(false), 3500)
+    const timer = window.setTimeout(() => { setAmbientGust(false); releaseEvent('gust') }, 3500)
     return () => window.clearTimeout(timer)
-  }, [ambientGust])
+  }, [ambientGust, releaseEvent])
 
   const getPieceConfig = useCallback((id: number) => {
     return initialPieces.find((p) => p.id === id)!
@@ -589,6 +627,7 @@ function App() {
         }
         if (adventure) {
           setClues(new Map())
+          if (activeEventRef.current === 'lightning') setLightningConsumed(true)
           lightningRef.current = false
           lightningMoveRef.current = null
           blockedRef.current = 0
@@ -610,14 +649,16 @@ function App() {
           if (repeated >= 2 && !followedClue) { offerCrane(); setMood('worried') }
           const winning = draggingId === PANDA_ID && move.row === 4 && move.col === 2
           if (!winning && turn % STORM_INTERVAL === 0 && historyRef.current.length >= 2 &&
-            progressRef.current.stagnant < 5 && repeated < 2 && (distance ?? 81) > 30) {
+            progressRef.current.stagnant < 5 && repeated < 2 && (distance ?? 81) > 30 && claimEvent('storm')) {
             setOffer(false)
             setSolution([])
             setAdviceLeft(0)
             setRewind(historyRef.current.splice(-2).reverse().map(reverseMove))
             setRewindStep(0)
             setEvent('wind')
-          } else if (!winning && turn % LIGHTNING_INTERVAL === 0 && (distance ?? 81) > 30) {
+          } else if (!winning && turn % LIGHTNING_INTERVAL === 0 && (distance ?? 81) > 30 && claimEvent('lightning')) {
+            lightningStartedAt.current = Date.now()
+            setLightningConsumed(false)
             lightningRef.current = true
             setEvent('lightning')
           }
@@ -629,7 +670,7 @@ function App() {
     }
     setDraggingId(null)
     dragStartRef.current = null
-  }, [draggingId, solution, adventure, positions, distance, offerCrane, adviceLeft])
+  }, [draggingId, solution, adventure, positions, distance, offerCrane, adviceLeft, claimEvent])
 
   useEffect(() => {
     if (draggingId !== null) {
@@ -671,7 +712,7 @@ function App() {
   const sky = severity > .68 ? 'cloudy' : severity > .18 ? 'clearing' : 'sunny'
   const skyLabel = weatherBusy ? 'Strong wind' : severity > .68 ? 'Storm clouds' : severity > .18 ? 'Clearing skies' : 'Clear skies'
   const windVisible = adventure && (weatherBusy || ambientGust)
-  const eventText = event === 'wind' ? 'A powerful gust! Hold on…' : event === 'rewind' ? 'The wind is pushing two moves back.' : event === 'afterwind' ? 'The gust has passed. Keep going!' : event === 'lightning' ? 'Lightning! Arrow: next move. Star: later.' : ambientGust ? 'Whoosh! A gust of wind!' : ''
+  const eventText = event === 'wind' ? 'A powerful gust! Hold on…' : event === 'rewind' ? 'The wind is pushing two moves back.' : event === 'afterwind' ? 'The gust has passed. Keep going!' : event === 'lightning' && !lightningConsumed ? 'Lightning! Arrow: next move. Star: later.' : ambientGust ? 'Whoosh! A gust of wind!' : ''
 
   return (
     <>
@@ -680,7 +721,7 @@ function App() {
       <TheatreLayers mode="game" weather={adventure ? severity : undefined}
         gust={adventure && (weatherBusy || ambientGust)} />
     </div>
-    <main className="puzzle-page game-reveal">
+    <main className="puzzle-page game-reveal" data-adventure-event={adventure ? activeEvent ?? undefined : undefined}>
       <header className="page-heading">
         <h1>Panda’s <span>Way Home</span></h1>
         <p>Clear the bamboo. Help Panda get home.</p>
@@ -749,8 +790,8 @@ function App() {
           </div>
 
           <div className="solution-actions">
-            {adventure && (craneActive || craneLeaving) && (
-              <div className={'crane-card' + (craneLeaving ? ' crane-departure' : ' crane-arrival')}>
+            {adventure && (craneActive || craneLeaving || activeEvent === 'crane') && (
+              <div className={'crane-card' + (!craneActive ? ' crane-departure' : ' crane-arrival')}>
                 <img src={crane} alt="" draggable={false} />
                 <div>
                   <strong>{offer ? 'Need a hand?' : helpPending ? 'Finding a path…' : 'Follow me!'}</strong>
