@@ -326,16 +326,23 @@
 
 /* Illustrated storybook setting, kept behind the original plastic toy. */
 .forest-background {
-  --forest-x: 0px;
-  --forest-y: 0px;
   position: fixed;
-  inset: -12px;
+  inset: 0;
+  overflow: hidden;
   pointer-events: none;
+  z-index: 0;
+}
+.forest-background::before {
+  content: "";
+  position: absolute;
+  inset: -14px;
   background: linear-gradient(90deg, transparent 10%, #f9f0da22 45%, #f9f0da35 75%, transparent),
     url('./assets/panda-backdrop.webp') center bottom / cover no-repeat;
-  transform: translate3d(var(--forest-x), var(--forest-y), 0);
-  transition: transform 650ms cubic-bezier(.15,.55,.3,1);
-  z-index: 0;
+  animation: landscape-drift 28s ease-in-out infinite alternate;
+}
+@keyframes landscape-drift {
+  from { transform: translate3d(-9px, 0, 0); }
+  to { transform: translate3d(9px, -5px, 0); }
 }
 .puzzle-page { position: relative; z-index: 1; }
 .page-heading h1 {
@@ -432,7 +439,10 @@
   pointer-events: none;
 }
 .story-image.visible { opacity: 1; animation: story-pan 4.5s ease-out both; }
-@keyframes story-pan { from { transform: scale(1.01); } to { transform: scale(1.045); } }
+@keyframes story-pan {
+  from { transform: translate3d(-.65%, 0, 0) scale(1.035); }
+  to { transform: translate3d(.65%, -.25%, 0) scale(1.045); }
+}
 .story-caption {
   text-align: center;
   color: #3d4c2b;
@@ -462,4 +472,146 @@
 @media (prefers-reduced-motion: reduce) {
   .forest-background, .story-shell, .story-image, .is-dragging .item { transition: none; }
   .game-reveal, .story-image.visible, .story-caption p, .is-won .panda-mark { animation: none; }
+}
+
+/* Paper-theatre scenery. The stage layers have their own speed and depth;
+   none of them listen to mouse movement or intercept the player's input. */
+.theatre-layers, .rain-layer, .leaf-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.theatre-layers { z-index: 2; }
+.theatre-branch {
+  position: absolute;
+  top: -12%;
+  width: 35%;
+  z-index: 4;
+}
+.theatre-branch-left { left: -12%; }
+.theatre-branch-right { right: -14%; width: 29%; transform: scaleX(-1); }
+.theatre-branch img {
+  display: block;
+  width: 100%;
+  transform-origin: 4% 5%;
+  animation: branch-sway 5.8s ease-in-out infinite alternate;
+}
+.theatre-branch-right img { animation-duration: 7.4s; animation-delay: -2.4s; }
+@keyframes branch-sway {
+  from { transform: rotate(-4deg) translateY(-1%); }
+  to { transform: rotate(5deg) translateY(2%); }
+}
+.theatre-game .theatre-branch { width: min(25vw, 320px); top: -3%; left: -8%; opacity: .8; }
+.theatre-game .theatre-branch-right { width: min(23vw, 300px); right: -8%; left: auto; top: -4%; }
+.theatre-leaf {
+  position: absolute;
+  z-index: 3;
+  height: 7px;
+  background: linear-gradient(25deg, #66743b, #b0b95b);
+  border-radius: 100% 0 100% 0;
+  opacity: 0;
+  box-shadow: inset 0 1px 0 #e5dc9a66;
+  animation: leaf-drift 10s ease-in-out infinite;
+}
+.theatre-leaf.leaf-gold { background: linear-gradient(25deg, #a68532, #eed785); }
+@keyframes leaf-drift {
+  0% { opacity: 0; transform: translate3d(0, -10px, 0) rotate(5deg); }
+  20% { opacity: .8; }
+  65% { opacity: .75; transform: translate3d(35px, 26px, 0) rotate(92deg); }
+  100% { opacity: 0; transform: translate3d(70px, 70px, 0) rotate(170deg); }
+}
+.theatre-game .theatre-leaf { opacity: .6; }
+
+/* The storm has independent cloud banks, driving rain, windblown leaves,
+   and one localized lightning pulse rather than a full-screen flash. */
+.storm-cloud {
+  position: absolute;
+  pointer-events: none;
+  width: 116%;
+  z-index: 1;
+  opacity: .7;
+}
+.storm-cloud-far {
+  left: -22%;
+  top: -28%;
+  width: 110%;
+  opacity: .58;
+  animation: cloud-bank-far 5s ease-out both;
+}
+.storm-cloud-near {
+  left: 7%;
+  top: -29%;
+  width: 105%;
+  opacity: .72;
+  animation: cloud-bank-near 3.8s ease-out both;
+}
+@keyframes cloud-bank-far {
+  from { transform: translate3d(12%, -8%, 0); }
+  to { transform: translate3d(-6%, 3%, 0); }
+}
+@keyframes cloud-bank-near {
+  from { transform: translate3d(19%, -3%, 0); }
+  to { transform: translate3d(-13%, 7%, 0); }
+}
+.theatre-storm .theatre-branch img {
+  animation: branch-gust 1.15s ease-in-out infinite alternate;
+}
+.theatre-storm .theatre-branch-right img { animation-duration: 1.44s; animation-delay: -.3s; }
+@keyframes branch-gust {
+  from { transform: rotate(-10deg) translate3d(-5%, -4%, 0); }
+  to { transform: rotate(13deg) translate3d(6%, 6%, 0); }
+}
+.theatre-storm .theatre-leaf { animation-name: leaf-gust; height: 8px; }
+@keyframes leaf-gust {
+  0% { opacity: 0; transform: translate3d(150px, -40px, 0) rotate(-30deg); }
+  12% { opacity: .9; }
+  70% { opacity: .95; transform: translate3d(-110px, 40px, 0) rotate(170deg); }
+  100% { opacity: 0; transform: translate3d(-260px, 100px, 0) rotate(300deg); }
+}
+.rain-layer { z-index: 2; }
+.rain-drop {
+  position: absolute;
+  width: 1px;
+  height: 22px;
+  border-radius: 50%;
+  background: linear-gradient(transparent, #dce5dfb0);
+  opacity: 0;
+  animation: rain-fall .83s linear infinite;
+}
+.rain-drop.rain-near { height: 34px; width: 1.5px; background: linear-gradient(transparent, #f8f5d98c); }
+@keyframes rain-fall {
+  0% { opacity: 0; transform: translate3d(55px, -95px, 0) rotate(28deg); }
+  16% { opacity: .8; }
+  78% { opacity: .7; }
+  100% { opacity: 0; transform: translate3d(-65px, 165px, 0) rotate(28deg); }
+}
+.lightning-glow {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at 86% 20%, #ffedb396 0%, #fff6d246 13%, transparent 36%);
+  animation: lightning-pulse 1.7s ease-out .55s both;
+}
+@keyframes lightning-pulse {
+  0%, 38%, 100% { opacity: 0; }
+  48% { opacity: .6; }
+  66% { opacity: .12; }
+}
+@media (max-width: 700px) {
+  .forest-background::before { background-position: center bottom; }
+  .theatre-game .theatre-branch { width: 38%; left: -19%; top: -1%; }
+  .theatre-game .theatre-branch-right { right: -19%; left: auto; }
+  .theatre-story .theatre-branch { width: 42%; }
+  .theatre-story .theatre-branch-right { width: 34%; }
+  .storm-cloud-far, .storm-cloud-near { width: 135%; top: -17%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .forest-background::before, .theatre-layers *, .theatre-storm * {
+    animation: none !important;
+    transition: none !important;
+  }
+  .lightning-glow, .leaf-layer, .rain-layer { display: none; }
 }
