@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { initialPieces, solvePuzzle, isSolved } from '../.solver-test/solver.js'
 
 // Independent rectangle/cell-based oracle. Mirrors the game's 4 x 5
-// board, straight drag and intermediate collision constraints, without
+// board, continuous drag and intermediate collision constraints, without
 // sharing the solver's bit masks, hashing or neighbor-generation code.
 const clone = board => board.map(piece => ({ ...piece }))
 const w = p => p.type === 1 || p.type === 3 ? 2 : 1
@@ -19,13 +19,16 @@ function apply(board, move) {
   assert.ok(piece, 'unknown piece')
   assert.equal(piece.row, move.fromRow)
   assert.equal(piece.col, move.fromCol)
-  const dy = move.row - piece.row
-  const dx = move.col - piece.col
-  assert.ok((dy === 0) !== (dx === 0), 'not one straight drag')
-  for (let n = 1; n <= Math.abs(dx) + Math.abs(dy); n++) {
-    assert.ok(canPlace(board, piece, piece.row + Math.sign(dy) * n,
-      piece.col + Math.sign(dx) * n), 'collision or out of bounds')
+  assert.ok(move.path.length > 0, 'empty gesture')
+  let previous = { row: piece.row, col: piece.col }
+  for (const point of move.path) {
+    assert.equal(Math.abs(point.row - previous.row) + Math.abs(point.col - previous.col), 1, 'non-adjacent or diagonal step')
+    assert.ok(canPlace(board, piece, point.row, point.col), 'collision or out of bounds')
+    previous = point
   }
+  assert.equal(previous.row, move.row)
+  assert.equal(previous.col, move.col)
+  assert.ok(piece.row !== move.row || piece.col !== move.col, 'no-op gesture')
   piece.row = move.row
   piece.col = move.col
 }
@@ -42,22 +45,32 @@ function replay(start, path) {
 function neighbors(board) {
   const moves = []
   for (const p of board) {
-    for (const [dy, dx] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      for (let n = 1; canPlace(board, p, p.row + dy * n, p.col + dx * n); n++) {
-        moves.push({ id: p.id, fromRow: p.row, fromCol: p.col, row: p.row + dy * n, col: p.col + dx * n })
+    const queue = [{ row: p.row, col: p.col, path: [] }]
+    const seen = new Set([`${p.row},${p.col}`])
+    for (const pos of queue) {
+      for (const [dy, dx] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const row = pos.row + dy
+        const col = pos.col + dx
+        const key = `${row},${col}`
+        if (seen.has(key) || !canPlace(board, p, row, col)) continue
+        seen.add(key)
+        const path = [...pos.path, { row, col }]
+        queue.push({ row, col, path })
+        moves.push({ id: p.id, fromRow: p.row, fromCol: p.col, row, col, path })
       }
     }
   }
   return moves
 }
 
-test('initial layout: all 90 straight drags are legal and reach the exit', () => {
+test('initial layout: all 81 continuous drags are legal and reach the exit', () => {
   const board = clone(initialPieces)
   const before = clone(board)
   const started = performance.now()
   const solution = solvePuzzle(board)
   console.log('Initial solve: %d moves in %d ms', solution.length, Math.round(performance.now() - started))
-  assert.equal(solution.length, 90)
+  assert.equal(solution.length, 81)
+  assert.ok(solution.some(move => move.fromRow !== move.row && move.fromCol !== move.col), 'solution must exercise a turn')
   replay(board, solution)
   assert.deepEqual(board, before, 'solver must not mutate input')
 })

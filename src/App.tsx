@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
 import './App.css'
+import StoryIntro from './StoryIntro'
 import { H, V, HV, PANDA_ID, initialPieces } from './solver'
 import type { GridPiece, Move, PieceConfig, SolverResponse } from './solver'
 
@@ -57,6 +58,20 @@ function isIntersect(
   return !(bLeft >= aRight || bRight <= aLeft || bTop >= aBottom || bBottom <= aTop)
 }
 
+function describeMove(move: Move): string {
+  let prev = { row: move.fromRow, col: move.fromCol }
+  const segments: { direction: string; count: number }[] = []
+  for (const point of move.path) {
+    const direction = point.row < prev.row ? '↑ up' : point.row > prev.row ? '↓ down'
+      : point.col < prev.col ? '← left' : '→ right'
+    const last = segments[segments.length - 1]
+    if (last?.direction === direction) last.count++
+    else segments.push({ direction, count: 1 })
+    prev = point
+  }
+  return segments.map(segment => `${segment.direction} ${segment.count}`).join(', then ')
+}
+
 function PandaMark() {
   return (
     <span className="panda-mark" aria-hidden="true">
@@ -100,6 +115,7 @@ function Piece({ config, position, onDragStart, zIndex, highlighted }: PieceProp
         height: position.height,
         zIndex,
       }}
+      data-piece-id={config.id}
       onMouseDown={handleMouseDown}
       onTouchStart={handleTouchStart}
     >
@@ -117,10 +133,13 @@ function App() {
     return map
   })
 
+  const [showIntro, setShowIntro] = useState(true)
+  const finishIntro = useCallback(() => setShowIntro(false), [])
   const [moveCount, setMoveCount] = useState(0)
   const [solution, setSolution] = useState<Move[]>([])
   const [pending, setPending] = useState(false)
   const [autoSolving, setAutoSolving] = useState(false)
+  const [autoStep, setAutoStep] = useState(0)
   const [message, setMessage] = useState('')
   const workerRef = useRef<Worker | null>(null)
 
@@ -133,8 +152,9 @@ function App() {
     return map
   })
 
-  const dragStartRef = useRef<{ x: number; y: number; startPos: PiecePosition } | null>(null)
+  const dragStartRef = useRef<{ x: number; y: number; startPos: PiecePosition; currentPos: PiecePosition } | null>(null)
   const gameRef = useRef<HTMLDivElement>(null)
+  const forestRef = useRef<HTMLDivElement>(null)
   const maxZIndexRef = useRef(initialPieces.length)
 
   const panda = positions.get(PANDA_ID)!
@@ -147,6 +167,7 @@ function App() {
     workerRef.current = null
     setPending(false)
     setAutoSolving(false)
+    setAutoStep(0)
     setSolution([])
     setMessage('')
   }, [])
@@ -166,6 +187,7 @@ function App() {
   const requestSolution = (auto: boolean) => {
     if (pending || autoSolving || draggingId !== null || won) return
     setSolution([])
+    setAutoStep(0)
     setMessage('')
     const board: GridPiece[] = initialPieces.map(piece => {
       const position = positions.get(piece.id)!
@@ -209,26 +231,41 @@ function App() {
     }
   }
 
-  const applyMove = useCallback((move: Move) => {
-    setPositions(prev => {
-      const next = new Map(prev)
-      const config = initialPieces.find(p => p.id === move.id)!
-      next.set(move.id, calculatePosition(move.row, move.col, config.type))
-      return next
-    })
-    setSolution(prev => prev.slice(1))
-    setMoveCount(prev => prev + 1)
-  }, [])
-
   useEffect(() => {
     if (!autoSolving) return
-    if (solution.length === 0) {
+    const move = solution[0]
+    if (!move) {
       setAutoSolving(false)
       return
     }
-    const timer = window.setTimeout(() => applyMove(solution[0]), 350)
+    const timer = window.setTimeout(() => {
+      const point = move.path[autoStep]
+      const config = initialPieces.find(p => p.id === move.id)!
+      setPositions(prev => new Map(prev).set(move.id,
+        calculatePosition(point.row, point.col, config.type)))
+      // One continuous gesture, including any turns, counts as one move.
+      // If Stop interrupts the gesture midway, the partial move still counts.
+      if (autoStep === 0) setMoveCount(prev => prev + 1)
+      if (autoStep + 1 === move.path.length) {
+        setAutoStep(0)
+        setSolution(prev => prev.slice(1))
+      } else {
+        setAutoStep(prev => prev + 1)
+      }
+    }, autoStep === 0 ? 310 : 145)
     return () => window.clearTimeout(timer)
-  }, [autoSolving, solution, applyMove])
+  }, [autoSolving, solution, autoStep])
+
+  useEffect(() => {
+    if (showIntro || draggingId !== null || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const move = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse') return
+      forestRef.current?.style.setProperty('--forest-x', `${(event.clientX / window.innerWidth - .5) * 12}px`)
+      forestRef.current?.style.setProperty('--forest-y', `${(event.clientY / window.innerHeight - .5) * 8}px`)
+    }
+    window.addEventListener('pointermove', move, { passive: true })
+    return () => window.removeEventListener('pointermove', move)
+  }, [showIntro, draggingId])
 
   const getPieceConfig = useCallback((id: number) => {
     return initialPieces.find((p) => p.id === id)!
@@ -257,36 +294,6 @@ function App() {
     [positions]
   )
 
-  const isPathClear = useCallback(
-    (
-      startPos: PiecePosition,
-      targetPos: { top: number; left: number },
-      width: number,
-      height: number,
-      pieceId: number
-    ) => {
-      const deltaX = targetPos.left - startPos.left
-      const deltaY = targetPos.top - startPos.top
-
-      const steps = Math.max(Math.abs(deltaX), Math.abs(deltaY)) / GRID_SIZE
-      const stepX = deltaX === 0 ? 0 : GRID_SIZE * Math.sign(deltaX)
-      const stepY = deltaY === 0 ? 0 : GRID_SIZE * Math.sign(deltaY)
-
-      for (let step = 1; step <= steps; step += 1) {
-        const nextPos = {
-          left: startPos.left + stepX * step,
-          top: startPos.top + stepY * step,
-        }
-        if (checkCollisions(pieceId, nextPos, width, height)) {
-          return false
-        }
-      }
-
-      return true
-    },
-    [checkCollisions]
-  )
-
   const handleDragStart = useCallback(
     (id: number, e: React.MouseEvent | React.TouchEvent) => {
       if (autoSolving || pending || draggingId !== null) return
@@ -307,6 +314,7 @@ function App() {
         x: clientX,
         y: clientY,
         startPos: { ...pos },
+        currentPos: { ...pos },
       }
 
       setDraggingId(id)
@@ -340,64 +348,41 @@ function App() {
       const deltaX = (clientX - dragStartRef.current.x) / scale
       const deltaY = (clientY - dragStartRef.current.y) / scale
 
-      const piece = getPieceConfig(draggingId)
-      const currentPos = positions.get(draggingId)!
-
-      let newLeft = snapToGrid(dragStartRef.current.startPos.left + deltaX)
-      let newTop = snapToGrid(dragStartRef.current.startPos.top + deltaY)
-
-      if (newLeft !== dragStartRef.current.startPos.left && newTop !== dragStartRef.current.startPos.top) {
-        if (Math.abs(deltaX) >= Math.abs(deltaY)) {
-          newTop = dragStartRef.current.startPos.top
-        } else {
-          newLeft = dragStartRef.current.startPos.left
-        }
-      }
-
-      const gameWidth = game.clientWidth
-      const gameHeight = game.clientHeight
-
-      const maxGridIndexX = Math.floor((gameWidth - GRID_OFFSET - currentPos.width) / GRID_SIZE)
-      const maxGridIndexY = Math.floor((gameHeight - GRID_OFFSET - currentPos.height) / GRID_SIZE)
+      const drag = dragStartRef.current
+      const currentPos = drag.currentPos
+      const maxGridIndexX = Math.floor((game.clientWidth - GRID_OFFSET - currentPos.width) / GRID_SIZE)
+      const maxGridIndexY = Math.floor((game.clientHeight - GRID_OFFSET - currentPos.height) / GRID_SIZE)
       const maxLeft = GRID_OFFSET + Math.max(0, maxGridIndexX) * GRID_SIZE
       const maxTop = GRID_OFFSET + Math.max(0, maxGridIndexY) * GRID_SIZE
+      const targetLeft = Math.min(maxLeft, snapToGrid(drag.startPos.left + deltaX))
+      const targetTop = Math.min(maxTop, snapToGrid(drag.startPos.top + deltaY))
 
-      newLeft = Math.max(GRID_OFFSET, Math.min(newLeft, maxLeft))
-      newTop = Math.max(GRID_OFFSET, Math.min(newTop, maxTop))
-
-      const hasCollision = checkCollisions(
-        draggingId,
-        { top: newTop, left: newLeft },
-        currentPos.width,
-        currentPos.height
-      )
-
-      const hasClearPath = isPathClear(
-        dragStartRef.current.startPos,
-        { top: newTop, left: newLeft },
-        currentPos.width,
-        currentPos.height,
-        draggingId
-      )
-
-      if (!hasCollision && hasClearPath) {
-        setPositions((prev) => {
-          const newMap = new Map(prev)
-          newMap.set(piece.id, {
-            ...currentPos,
-            top: newTop,
-            left: newLeft,
-          })
-          return newMap
-        })
+      // Move from the piece's latest position instead of locking the entire
+      // gesture to its initial axis. Traverse one grid cell at a time,
+      // never diagonally or through an occupied rectangle.
+      let next = { ...currentPos }
+      while (next.left !== targetLeft || next.top !== targetTop) {
+        const dx = targetLeft - next.left
+        const dy = targetTop - next.top
+        const horizontal = dx ? { ...next, left: next.left + Math.sign(dx) * GRID_SIZE } : null
+        const vertical = dy ? { ...next, top: next.top + Math.sign(dy) * GRID_SIZE } : null
+        const candidates = Math.abs(dx) >= Math.abs(dy) ? [horizontal, vertical] : [vertical, horizontal]
+        const legal = candidates.find(candidate => candidate &&
+          !checkCollisions(draggingId, candidate, next.width, next.height))
+        if (!legal) break
+        next = legal
+      }
+      if (next.left !== currentPos.left || next.top !== currentPos.top) {
+        drag.currentPos = next
+        setPositions(prev => new Map(prev).set(draggingId, next))
       }
     },
-    [draggingId, positions, getPieceConfig, snapToGrid, checkCollisions, isPathClear]
+    [draggingId, snapToGrid, checkCollisions]
   )
 
   const handleDragEnd = useCallback(() => {
     if (draggingId !== null && dragStartRef.current) {
-      const current = positions.get(draggingId)!
+      const current = dragStartRef.current.currentPos
       const start = dragStartRef.current.startPos
       if (current.top !== start.top || current.left !== start.left) {
         setMoveCount(prev => prev + 1)
@@ -413,7 +398,7 @@ function App() {
     }
     setDraggingId(null)
     dragStartRef.current = null
-  }, [draggingId, positions, solution])
+  }, [draggingId, solution])
 
   useEffect(() => {
     if (draggingId !== null) {
@@ -433,15 +418,19 @@ function App() {
     }
   }, [draggingId, handleDragMove, handleDragEnd])
 
+  if (showIntro) return <StoryIntro onFinish={finishIntro} />
+
   return (
-    <main className="puzzle-page">
+    <>
+    <div className="forest-background" ref={forestRef} aria-hidden="true" />
+    <main className="puzzle-page game-reveal">
       <header className="page-heading">
-        <h1>Panda <span>Puzzle</span></h1>
-        <p>Slide the yellow blocks to guide the panda to the exit.</p>
+        <h1>Panda’s <span>Way Home</span></h1>
+        <p>Fallen bamboo blocks the way home. Help the little panda clear a path down the hill.</p>
       </header>
 
       <div className="play-layout">
-        <div className="toy" aria-label="Sliding puzzle board">
+        <div className={`toy${won ? ' is-won' : ''}`} aria-label="Sliding puzzle board">
           <div id="game" ref={gameRef} className={draggingId !== null ? 'is-dragging' : ''}>
             {initialPieces.map((piece) => (
               <Piece
@@ -453,6 +442,16 @@ function App() {
                 highlighted={hint?.id === piece.id}
               />
             ))}
+            {hint && hint.path.slice(0, -1).map((point, index) => {
+              const previous = index === 0 ? { row: hint.fromRow, col: hint.fromCol } : hint.path[index - 1]
+              const following = hint.path[index + 1]
+              // Mark actual corners, not every cell on a straight slide.
+              if ((point.row === previous.row) === (following.row === point.row)) return null
+              const pos = calculatePosition(point.row, point.col, getPieceConfig(hint.id).type)
+              return <span key={index} className="hint-waypoint" aria-hidden="true"
+                style={{ top: pos.top + pos.height / 2 + BORDER, left: pos.left + pos.width / 2 + BORDER,
+                  zIndex: maxZIndexRef.current + 2 }} />
+            })}
             {hint && (
               <div
                 className="hint-target"
@@ -500,15 +499,13 @@ function App() {
           </div>
 
           <div className="status-area" aria-live="polite">
-            {won ? <p className="animation-status won-status">You did it! <span aria-hidden="true">✓</span></p>
+            {won ? <p className="animation-status won-status">Panda is home! <span aria-hidden="true">✓</span></p>
               : pending ? <p className="animation-status">Calculating solution…</p>
               : autoSolving ? <p className="animation-status">{solution.length} moves remaining</p>
               : hint ? (
                 <p className="animation-status">
                   Move {hint.id === PANDA_ID ? 'the panda' : 'the marked block'}{' '}
-                  {hint.row < hint.fromRow ? '↑ up' : hint.row > hint.fromRow ? '↓ down'
-                    : hint.col < hint.fromCol ? '← left' : '→ right'}{' '}
-                  {Math.abs(hint.row - hint.fromRow) + Math.abs(hint.col - hint.fromCol)}
+                  {describeMove(hint)}
                   <span className="remaining">{solution.length} moves remaining</span>
                 </p>
               ) : message ? <p className="animation-status">{message}</p>
@@ -517,6 +514,7 @@ function App() {
         </section>
       </div>
     </main>
+    </>
   )
 }
 

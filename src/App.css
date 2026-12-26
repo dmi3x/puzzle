@@ -323,3 +323,143 @@
 @media (prefers-reduced-motion: reduce) {
   .item, .solution-button { transition: none; }
 }
+
+/* Illustrated storybook setting, kept behind the original plastic toy. */
+.forest-background {
+  --forest-x: 0px;
+  --forest-y: 0px;
+  position: fixed;
+  inset: -12px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 10%, #f9f0da22 45%, #f9f0da35 75%, transparent),
+    url('./assets/panda-backdrop.webp') center bottom / cover no-repeat;
+  transform: translate3d(var(--forest-x), var(--forest-y), 0);
+  transition: transform 650ms cubic-bezier(.15,.55,.3,1);
+  z-index: 0;
+}
+.puzzle-page { position: relative; z-index: 1; }
+.page-heading h1 {
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: -.055em;
+  font-weight: 800;
+}
+.page-heading p {
+  max-width: 430px;
+  color: #4a4536;
+  text-shadow: 0 1px 5px #fff8df;
+}
+.solution-container {
+  background: #f9f0dbeb;
+  border-radius: 12px;
+  padding: 14px 16px 16px;
+  box-sizing: border-box;
+}
+.game-reveal { animation: game-arrival 650ms cubic-bezier(.2,.8,.25,1) both; }
+@keyframes game-arrival {
+  from { opacity: 0; transform: translateY(20px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.hint-waypoint {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff6c1;
+  box-shadow: 0 0 0 2px #345321, 0 2px 6px #243a1c80;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.is-dragging .item { transition: top .065s linear, left .065s linear; }
+.is-won .panda-mark { animation: panda-cheer 650ms ease-in-out 2; }
+.is-won .exit-marker { background: #739c39; box-shadow: inset 0 1px 2px #dce8a4, 0 0 12px #cedf87; }
+@keyframes panda-cheer { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px) rotate(-3deg); } }
+
+.story-shell {
+  width: min(940px, 100% - 32px);
+  min-height: 100svh;
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 24px 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  transition: opacity 240ms ease, transform 240ms ease;
+}
+.story-shell.story-leaving { opacity: 0; transform: scale(1.015); }
+.story-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.story-header h1 {
+  margin: 0;
+  color: #345128;
+  font: 800 clamp(25px, 4vw, 40px)/1.08 Georgia, "Times New Roman", serif;
+  letter-spacing: -.035em;
+}
+.story-skip {
+  flex: 0 0 auto;
+  background: #f6edd5;
+  border: 1px solid #989f78;
+  border-radius: 8px;
+  color: #395126;
+  line-height: 1.1;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  padding: 12px 17px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.story-skip:hover { background: #e8e4c9; }
+.story-skip:focus-visible { outline: 3px solid #96772d; outline-offset: 3px; }
+.story-frame {
+  position: relative;
+  aspect-ratio: 16/9;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 13px;
+  border: 1px solid #c8b997;
+  background: #e4dcc0;
+  box-shadow: 0 12px 30px -14px #4e482f78;
+}
+.story-image {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 420ms ease;
+  user-select: none;
+  pointer-events: none;
+}
+.story-image.visible { opacity: 1; animation: story-pan 4.5s ease-out both; }
+@keyframes story-pan { from { transform: scale(1.01); } to { transform: scale(1.045); } }
+.story-caption {
+  text-align: center;
+  color: #3d4c2b;
+  min-height: 92px;
+  max-width: 690px;
+  width: 100%;
+  margin: 0 auto;
+}
+.story-caption p {
+  font: 600 clamp(17px, 2.4vw, 23px)/1.45 Georgia, "Times New Roman", serif;
+  margin: 0 0 14px;
+  animation: caption-arrival 350ms ease both;
+}
+@keyframes caption-arrival { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+.story-progress { display: flex; justify-content: center; gap: 6px; }
+.story-progress span { height: 4px; width: 34px; background: #d3cbb0; border-radius: 3px; }
+.story-progress span.done { background: #718e3e; }
+@media (max-width: 700px) {
+  .forest-background { opacity: .48; background-position: center bottom; }
+  .solution-container { padding: 12px; }
+  .page-heading h1 { font-size: clamp(29px, 6.7vw, 42px); }
+  .page-heading p { max-width: 320px; }
+  .story-shell { gap: 12px; }
+  .story-frame { aspect-ratio: 4/3; }
+  .story-image { object-position: 35% center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .forest-background, .story-shell, .story-image, .is-dragging .item { transition: none; }
+  .game-reveal, .story-image.visible, .story-caption p, .is-won .panda-mark { animation: none; }
+}
