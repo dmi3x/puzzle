@@ -85,7 +85,7 @@
     1px 2px 2px #20381060;
   cursor: grab;
   touch-action: none;
-  transition: top .1s ease-out, left .1s ease-out, filter .15s ease;
+  transition: top .1s ease-out, left .1s ease-out;
 }
 
 /* A shallow molded groove, rather than a painted picture on each tile. */
@@ -99,7 +99,7 @@
 }
 
 .is-dragging .item { cursor: grabbing; }
-.item:hover { filter: brightness(1.025); }
+/* No moving hover filter: it can cause the emblem to be rerasterized during a drag. */
 
 .item.highlight {
   background: linear-gradient(145deg, #fff4bc, #ffe176);
@@ -115,7 +115,7 @@
   height: 85px;
   pointer-events: none;
   color: #50431f;
-  filter: drop-shadow(0 1px 0 #fff0ad);
+  isolation: isolate;
 }
 
 .panda-ear {
@@ -652,10 +652,13 @@
 .sky-sunny .sky-light { opacity: 1; background: radial-gradient(ellipse at 76% 8%,#fff5b8b8,transparent 58%),linear-gradient(180deg,#fbd36b28,transparent); }
 .sky-storm .sky-light { opacity: 1; background: linear-gradient(#33465c95,#52647455); }
 .sky-storm .theatre-game .storm-cloud { top: -25%; }
-.panda-happy .panda-mouth { border-bottom-width: 4px; height: 9px; }
-.panda-happy .panda-eye::after { width: 8px; height: 8px; }
-.panda-worried .panda-mouth { border-bottom: 0; border-top: 2px solid currentColor; top: 57px; border-radius: 50% 50% 0 0; }
-.panda-worried .panda-eye::after { top: 12px; }
+.panda-mouth { transition: transform .18s ease-out; }
+.panda-eye::after { transition: transform .18s ease-out; }
+.panda-happy .panda-mouth { transform: translateX(-50%) scale(1.12, 1.4); }
+.panda-happy .panda-eye::after { transform: scale(1.26); }
+.panda-worried .panda-mouth { transform: translateX(-50%) translateY(3px) rotate(180deg); }
+.panda-worried .panda-eye::after { transform: translateY(3px); }
+@media (prefers-reduced-motion: reduce) { .panda-mouth, .panda-eye::after { transition: none; } }
 .lightning-marked { animation: tile-reveal .6s ease both; box-shadow: inset 0 0 0 2px #fdf2aa, 0 0 9px 3px #ffed948c; }
 .tile-clue { position: absolute; bottom: 8px; right: 8px; background: #4a5a36; color: #fff4bb; border: 1px solid #f9e3a0; border-radius: 50%; width: 26px; height: 26px; display: grid; place-items: center; font-size: 19px; font-weight: 750; pointer-events: none; }
 @keyframes tile-reveal { 0% { transform: perspective(350px) rotateY(0); } 50% { transform: perspective(350px) rotateY(85deg); } 100% { transform: perspective(350px) rotateY(0); } }
