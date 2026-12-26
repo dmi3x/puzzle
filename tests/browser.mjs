@@ -23,7 +23,7 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   await page.getByText('Panda climbed the hill for bamboo.', { exact: false }).waitFor()
-  await page.getByRole('button', { name: 'Skip', exact: true }).click()
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
   await page.locator('#game').waitFor()
   await page.locator('.game-reveal').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
   assert.equal(await page.locator('.story-shell').count(), 0)
