@@ -35,23 +35,21 @@ jobs:
       - name: Build
         run: npm run build
 
-      # Publish the separately maintained experiment under /calm/, never over the root game.
-      - name: Checkout calm preview
-        uses: actions/checkout@v4
-        with:
-          ref: experiment/calm-companion
-          path: calm-preview-source
-
-      - name: Build calm preview
-        working-directory: calm-preview-source
-        run: |
-          npm ci
-          npm run build
-
-      - name: Add preview under its own path
+      # Keep links to the former preview working after its promotion.
+      - name: Redirect former preview to the main game
         run: |
           mkdir -p dist/calm
-          cp -a calm-preview-source/dist/. dist/calm/
+          cat > dist/calm/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta http-equiv="refresh" content="0; url=../">
+            <title>Panda’s Way Home</title>
+          </head>
+          <body><a href="../">Play Panda’s Way Home</a></body>
+          </html>
+          EOF
 
       - name: Setup Pages
         uses: actions/configure-pages@v4
