@@ -2,6 +2,10 @@ import { useState, useCallback, useRef, useEffect } from 'react'
 import './App.css'
 import StoryIntro from './StoryIntro'
 import TheatreLayers from './TheatreLayers'
+import crane from './assets/crane-helper.webp'
+import homeScene from './assets/panda-home.webp'
+import { nextSlide, reverseMove, boardKey, STORM_INTERVAL, LIGHTNING_INTERVAL, HELP_LENGTH } from './adventure'
+import type { GridPoint } from './solver'
 import { H, V, HV, PANDA_ID, initialPieces } from './solver'
 import type { GridPiece, Move, PieceConfig, SolverResponse } from './solver'
 
@@ -73,9 +77,9 @@ function describeMove(move: Move): string {
   return segments.map(segment => `${segment.direction} ${segment.count}`).join(', then ')
 }
 
-function PandaMark() {
+function PandaMark({ mood = 'calm' }: { mood?: 'calm' | 'happy' | 'worried' }) {
   return (
-    <span className="panda-mark" aria-hidden="true">
+    <span className={`panda-mark panda-${mood}`} aria-hidden="true">
       <span className="panda-ear panda-ear-left" />
       <span className="panda-ear panda-ear-right" />
       <span className="panda-face">
@@ -94,9 +98,11 @@ interface PieceProps {
   onDragStart: (id: number, e: React.MouseEvent | React.TouchEvent) => void
   zIndex: number
   highlighted: boolean
+  clue?: string
+  mood?: 'calm' | 'happy' | 'worried'
 }
 
-function Piece({ config, position, onDragStart, zIndex, highlighted }: PieceProps) {
+function Piece({ config, position, onDragStart, zIndex, highlighted, clue, mood }: PieceProps) {
   const handleMouseDown = (e: React.MouseEvent) => {
     e.preventDefault()
     onDragStart(config.id, e)
@@ -108,7 +114,7 @@ function Piece({ config, position, onDragStart, zIndex, highlighted }: PieceProp
 
   return (
     <div
-      className={`item figure-${config.type}${highlighted ? ' highlight' : ''}`}
+      className={`item figure-${config.type}${highlighted ? ' highlight' : ''}${clue ? ' lightning-marked' : ''}`}
       style={{
         top: position.top,
         left: position.left,
@@ -120,7 +126,8 @@ function Piece({ config, position, onDragStart, zIndex, highlighted }: PieceProp
       onMouseDown={handleMouseDown}
       onTouchStart={handleTouchStart}
     >
-      {config.id === PANDA_ID && <PandaMark />}
+      {config.id === PANDA_ID && <PandaMark mood={mood} />}
+      {clue && <span className="tile-clue" aria-hidden="true">{clue}</span>}
     </div>
   )
 }
@@ -136,7 +143,25 @@ function App() {
 
   const [showIntro, setShowIntro] = useState(true)
   const finishIntro = useCallback(() => setShowIntro(false), [])
+  const [mode, setMode] = useState<'classic' | 'adventure'>('classic')
+  const adventure = mode === 'adventure'
   const [moveCount, setMoveCount] = useState(0)
+  const [adviceLeft, setAdviceLeft] = useState(0)
+  const [offer, setOffer] = useState(false)
+  const [mood, setMood] = useState<'calm' | 'happy' | 'worried'>('calm')
+  const [distance, setDistance] = useState<number | null>(null)
+  const [ambientGust, setAmbientGust] = useState(false)
+  const [event, setEvent] = useState<'lightning' | 'wind' | 'rewind' | 'afterwind' | null>(null)
+  const [clues, setClues] = useState<Map<number, string>>(new Map())
+  const [rewind, setRewind] = useState<Move[]>([])
+  const [rewindStep, setRewindStep] = useState(0)
+  const historyRef = useRef<Move[]>([])
+  const turnRef = useRef(0)
+  const blockedRef = useRef(0)
+  const visitsRef = useRef(new Map<string, number>())
+  const progressRef = useRef({ best: Infinity, stagnant: 0, observedTurn: -1 })
+  const lightningRef = useRef(false)
+  const weatherBusy = event === 'wind' || event === 'rewind'
   const [solution, setSolution] = useState<Move[]>([])
   const [pending, setPending] = useState(false)
   const [autoSolving, setAutoSolving] = useState(false)
@@ -153,14 +178,14 @@ function App() {
     return map
   })
 
-  const dragStartRef = useRef<{ x: number; y: number; startPos: PiecePosition; currentPos: PiecePosition } | null>(null)
+  const dragStartRef = useRef<{ x: number; y: number; startPos: PiecePosition; currentPos: PiecePosition; path: GridPoint[]; attempted: boolean } | null>(null)
   const gameRef = useRef<HTMLDivElement>(null)
   const maxZIndexRef = useRef(initialPieces.length)
 
   const panda = positions.get(PANDA_ID)!
   const won = panda.top === GRID_OFFSET + 3 * GRID_SIZE &&
     panda.left === GRID_OFFSET + GRID_SIZE
-  const hint = !autoSolving ? solution[0] : undefined
+  const hint = !autoSolving && !weatherBusy && (!adventure || adviceLeft > 0) ? solution[0] : undefined
 
   const stopSolution = useCallback(() => {
     workerRef.current?.terminate()
@@ -169,12 +194,38 @@ function App() {
     setAutoSolving(false)
     setAutoStep(0)
     setSolution([])
+    setAdviceLeft(0)
     setMessage('')
   }, [])
 
   useEffect(() => () => workerRef.current?.terminate(), [])
 
+  const clearAdventure = () => {
+    historyRef.current = []
+    turnRef.current = 0
+    blockedRef.current = 0
+    visitsRef.current = new Map()
+    progressRef.current = { best: Infinity, stagnant: 0, observedTurn: -1 }
+    lightningRef.current = false
+    setOffer(false)
+    setAmbientGust(false)
+    setMood('calm')
+    setDistance(null)
+    setEvent(null)
+    setClues(new Map())
+    setRewind([])
+    setRewindStep(0)
+  }
+
+  const changeMode = (next: 'classic' | 'adventure') => {
+    if (next === mode || weatherBusy || draggingId !== null || autoSolving || pending) return
+    stopSolution()
+    clearAdventure()
+    setMode(next)
+  }
+
   const resetGame = () => {
+    clearAdventure()
     stopSolution()
     dragStartRef.current = null
     setDraggingId(null)
@@ -185,7 +236,10 @@ function App() {
   }
 
   const requestSolution = (auto: boolean) => {
-    if (pending || autoSolving || draggingId !== null || won) return
+    if (pending || autoSolving || draggingId !== null || won || weatherBusy) return
+    setOffer(false)
+    setClues(new Map())
+    if (auto) { setEvent(null); setAdviceLeft(0); historyRef.current = []; lightningRef.current = false }
     setSolution([])
     setAutoStep(0)
     setMessage('')
@@ -216,6 +270,7 @@ function App() {
           setMessage('No solution found for this position.')
         } else {
           setSolution(event.data.moves)
+          setAdviceLeft(auto ? 0 : HELP_LENGTH)
           setAutoSolving(auto && event.data.moves.length > 0)
         }
       }
@@ -239,22 +294,115 @@ function App() {
       return
     }
     const timer = window.setTimeout(() => {
-      const point = move.path[autoStep]
+      const end = nextSlide(move, autoStep)
+      const point = move.path[end]
       const config = initialPieces.find(p => p.id === move.id)!
       setPositions(prev => new Map(prev).set(move.id,
         calculatePosition(point.row, point.col, config.type)))
       // One continuous gesture, including any turns, counts as one move.
       // If Stop interrupts the gesture midway, the partial move still counts.
       if (autoStep === 0) setMoveCount(prev => prev + 1)
-      if (autoStep + 1 === move.path.length) {
+      if (end + 1 === move.path.length) {
         setAutoStep(0)
         setSolution(prev => prev.slice(1))
       } else {
-        setAutoStep(prev => prev + 1)
+        setAutoStep(end + 1)
       }
-    }, autoStep === 0 ? 310 : 145)
+    }, autoStep === 0 ? 165 : 140)
     return () => window.clearTimeout(timer)
   }, [autoSolving, solution, autoStep])
+
+  // Background analysis is independent of the requested hint, and only uses settled boards.
+  useEffect(() => {
+    if (!adventure || showIntro || draggingId !== null || weatherBusy || autoSolving) return
+    if (won) { setDistance(0); setMood('happy'); setOffer(false); setClues(new Map()); setEvent(null); return }
+    const board = initialPieces.map(piece => {
+      const position = positions.get(piece.id)!
+      return { id: piece.id, type: piece.type, row: 1 + (position.top - GRID_OFFSET) / GRID_SIZE,
+        col: 1 + (position.left - GRID_OFFSET) / GRID_SIZE }
+    })
+    const worker = new Worker(new URL('./solver.worker.ts', import.meta.url), { type: 'module' })
+    let active = true
+    worker.onmessage = (reply: MessageEvent<SolverResponse>) => {
+      if (!active) return
+      worker.terminate()
+      if (!('moves' in reply.data) || !reply.data.moves) return
+      const route = reply.data.moves
+      const count = route.length
+      setDistance(count)
+      const progress = progressRef.current
+      if (progress.observedTurn !== turnRef.current) {
+        const first = progress.best === Infinity
+        if (count < progress.best) {
+          progress.best = count
+          progress.stagnant = 0
+          if (!first) setMood('happy')
+        } else {
+          progress.stagnant++
+          if (progress.stagnant >= 5) { setMood('worried'); setOffer(true) }
+          else setMood('calm')
+        }
+        progress.observedTurn = turnRef.current
+      }
+      if (lightningRef.current && route.length) {
+        lightningRef.current = false
+        const firstMove = route[0]
+        const p = firstMove.path[0]
+        const direction = p.row < firstMove.fromRow ? '↑' : p.row > firstMove.fromRow ? '↓'
+          : p.col < firstMove.fromCol ? '←' : '→'
+        const marked = new Map<number, string>([[firstMove.id, direction]])
+        const nextPiece = route.slice(1, 5).find(move => move.id !== firstMove.id)
+        if (nextPiece) marked.set(nextPiece.id, '✧')
+        setClues(marked)
+      }
+    }
+    worker.onerror = () => worker.terminate()
+    worker.postMessage(board)
+    return () => { active = false; worker.terminate() }
+  }, [adventure, showIntro, positions, draggingId, weatherBusy, autoSolving, won])
+
+  // The storm replays the last two completed manual gestures backwards.
+  // Every anchor was already visited legally, so no tile can teleport or overlap.
+  useEffect(() => {
+    if (event === 'wind') {
+      const timer = window.setTimeout(() => setEvent('rewind'), 950)
+      return () => window.clearTimeout(timer)
+    }
+    if (event !== 'rewind') return
+    const move = rewind[0]
+    if (!move) {
+      setEvent('afterwind')
+      setMood('worried')
+      return
+    }
+    const timer = window.setTimeout(() => {
+      const end = nextSlide(move, rewindStep)
+      const point = move.path[end]
+      const config = initialPieces.find(p => p.id === move.id)!
+      setPositions(prev => new Map(prev).set(move.id, calculatePosition(point.row, point.col, config.type)))
+      if (end + 1 === move.path.length) { setRewindStep(0); setRewind(prev => prev.slice(1)) }
+      else setRewindStep(end + 1)
+    }, rewindStep === 0 ? 200 : 180)
+    return () => window.clearTimeout(timer)
+  }, [event, rewind, rewindStep])
+
+  useEffect(() => {
+    if (event !== 'lightning' && event !== 'afterwind') return
+    const timer = window.setTimeout(() => setEvent(null), 4200)
+    return () => window.clearTimeout(timer)
+  }, [event])
+
+  // Brief ambient gusts after a quiet interval never change the puzzle.
+  useEffect(() => {
+    if (!adventure || showIntro || won || weatherBusy || autoSolving || event !== null) return
+    const timer = window.setTimeout(() => setAmbientGust(true), 26000)
+    return () => window.clearTimeout(timer)
+  }, [adventure, showIntro, won, weatherBusy, autoSolving, event, ambientGust])
+  useEffect(() => {
+    if (!ambientGust) return
+    const timer = window.setTimeout(() => setAmbientGust(false), 3500)
+    return () => window.clearTimeout(timer)
+  }, [ambientGust])
 
   const getPieceConfig = useCallback((id: number) => {
     return initialPieces.find((p) => p.id === id)!
@@ -285,7 +433,7 @@ function App() {
 
   const handleDragStart = useCallback(
     (id: number, e: React.MouseEvent | React.TouchEvent) => {
-      if (autoSolving || pending || draggingId !== null) return
+      if (autoSolving || pending || draggingId !== null || weatherBusy || won) return
       const pos = positions.get(id)
       if (!pos) return
       setMessage('')
@@ -304,6 +452,8 @@ function App() {
         y: clientY,
         startPos: { ...pos },
         currentPos: { ...pos },
+        path: [],
+        attempted: false,
       }
 
       setDraggingId(id)
@@ -314,7 +464,7 @@ function App() {
         return newMap
       })
     },
-    [positions, autoSolving, pending, draggingId]
+    [positions, autoSolving, pending, draggingId, weatherBusy, won]
   )
 
   const handleDragMove = useCallback(
@@ -349,6 +499,7 @@ function App() {
       // Move from the piece's latest position instead of locking the entire
       // gesture to its initial axis. Traverse one grid cell at a time,
       // never diagonally or through an occupied rectangle.
+      if (targetLeft !== drag.startPos.left || targetTop !== drag.startPos.top) drag.attempted = true
       let next = { ...currentPos }
       while (next.left !== targetLeft || next.top !== targetTop) {
         const dx = targetLeft - next.left
@@ -360,6 +511,7 @@ function App() {
           !checkCollisions(draggingId, candidate, next.width, next.height))
         if (!legal) break
         next = legal
+        drag.path.push({ row: 1 + (next.top - GRID_OFFSET) / GRID_SIZE, col: 1 + (next.left - GRID_OFFSET) / GRID_SIZE })
       }
       if (next.left !== currentPos.left || next.top !== currentPos.top) {
         drag.currentPos = next
@@ -371,8 +523,9 @@ function App() {
 
   const handleDragEnd = useCallback(() => {
     if (draggingId !== null && dragStartRef.current) {
-      const current = dragStartRef.current.currentPos
-      const start = dragStartRef.current.startPos
+      const drag = dragStartRef.current
+      const current = drag.currentPos
+      const start = drag.startPos
       if (current.top !== start.top || current.left !== start.left) {
         setMoveCount(prev => prev + 1)
         const nextMove = solution[0]
@@ -380,14 +533,52 @@ function App() {
           current.top === GRID_OFFSET + (nextMove.row - 1) * GRID_SIZE &&
           current.left === GRID_OFFSET + (nextMove.col - 1) * GRID_SIZE) {
           setSolution(prev => prev.slice(1))
+          if (adventure) setAdviceLeft(prev => Math.max(0, prev - 1))
         } else {
           setSolution([])
+          setAdviceLeft(0)
         }
+        if (adventure) {
+          setClues(new Map())
+          lightningRef.current = false
+          blockedRef.current = 0
+          turnRef.current++
+          const turn = turnRef.current
+          const move: Move = { id: draggingId, fromRow: 1 + (start.top - GRID_OFFSET) / GRID_SIZE,
+            fromCol: 1 + (start.left - GRID_OFFSET) / GRID_SIZE,
+            row: 1 + (current.top - GRID_OFFSET) / GRID_SIZE, col: 1 + (current.left - GRID_OFFSET) / GRID_SIZE,
+            path: drag.path }
+          historyRef.current.push(move)
+          const board = initialPieces.map(piece => {
+            const p = piece.id === draggingId ? current : positions.get(piece.id)!
+            return { id: piece.id, type: piece.type, row: 1 + (p.top - GRID_OFFSET) / GRID_SIZE, col: 1 + (p.left - GRID_OFFSET) / GRID_SIZE }
+          })
+          const key = boardKey(board)
+          const repeated = (visitsRef.current.get(key) ?? 0) + 1
+          visitsRef.current.set(key, repeated)
+          if (repeated >= 2) { setOffer(true); setMood('worried') }
+          const winning = draggingId === PANDA_ID && move.row === 4 && move.col === 2
+          if (!winning && turn % STORM_INTERVAL === 0 && historyRef.current.length >= 2 &&
+            progressRef.current.stagnant < 5 && repeated < 2) {
+            setOffer(false)
+            setSolution([])
+            setAdviceLeft(0)
+            setRewind(historyRef.current.splice(-2).reverse().map(reverseMove))
+            setRewindStep(0)
+            setEvent('wind')
+          } else if (!winning && turn % LIGHTNING_INTERVAL === 0) {
+            lightningRef.current = true
+            setEvent('lightning')
+          }
+        }
+      } else if (adventure && drag.attempted && drag.path.length === 0) {
+        blockedRef.current++
+        if (blockedRef.current >= 3) { setOffer(true); setMood('worried') }
       }
     }
     setDraggingId(null)
     dragStartRef.current = null
-  }, [draggingId, solution])
+  }, [draggingId, solution, adventure, positions])
 
   useEffect(() => {
     if (draggingId !== null) {
@@ -408,21 +599,29 @@ function App() {
   }, [draggingId, handleDragMove, handleDragEnd])
 
   if (showIntro) return <StoryIntro onFinish={finishIntro} />
+  const skyDistance = autoSolving ? solution.length : distance
+  const sky = !adventure ? 'classic' : won || (skyDistance !== null && skyDistance <= 22) ? 'sunny' : skyDistance !== null && skyDistance <= 55 ? 'clearing' : 'cloudy'
+  const eventText = event === 'wind' ? 'A powerful gust! Hold on…' : event === 'rewind' ? 'The wind is pushing two moves back.' : event === 'afterwind' ? 'The storm passed. Keep going!' : event === 'lightning' ? 'Lightning! The glowing tiles reveal a clue.' : ''
 
   return (
     <>
-    <div className="forest-background" aria-hidden="true">
-      <TheatreLayers mode="game" />
+    <div className={'forest-background' + (adventure ? ' sky-' + sky + (weatherBusy || event === 'lightning' ? ' sky-storm' : '') : '')} aria-hidden="true">
+      {adventure && <div className="sky-light" />}
+      <TheatreLayers mode="game" storm={adventure && (weatherBusy || event === 'lightning' || ambientGust)} />
     </div>
     <main className="puzzle-page game-reveal">
       <header className="page-heading">
         <h1>Panda’s <span>Way Home</span></h1>
         <p>Clear the bamboo. Help Panda get home.</p>
+        <div className="mode-switch" role="group" aria-label="Game mode">
+          <button type="button" aria-pressed={!adventure} onClick={() => changeMode('classic')} disabled={weatherBusy || draggingId !== null || autoSolving || pending}>Classic</button>
+          <button type="button" aria-pressed={adventure} onClick={() => changeMode('adventure')} disabled={weatherBusy || draggingId !== null || autoSolving || pending}>Adventure</button>
+        </div>
       </header>
 
       <div className="play-layout">
-        <div className={`toy${won ? ' is-won' : ''}`} aria-label="Sliding puzzle board">
-          <div id="game" ref={gameRef} className={draggingId !== null ? 'is-dragging' : ''}>
+        <div className={`toy${won ? ' is-won' : ''}${event === 'wind' ? ' wind-shake' : ''}${event === 'lightning' ? ' lightning-strike' : ''}`} aria-label="Sliding puzzle board">
+          <div id="game" ref={gameRef} className={draggingId !== null ? 'is-dragging' : autoSolving || event === 'rewind' ? 'is-sliding' : ''}>
             {initialPieces.map((piece) => (
               <Piece
                 key={piece.id}
@@ -431,6 +630,8 @@ function App() {
                 onDragStart={handleDragStart}
                 zIndex={zIndices.get(piece.id) || 0}
                 highlighted={hint?.id === piece.id}
+                clue={adventure ? clues.get(piece.id) : undefined}
+                mood={adventure ? (won ? 'happy' : mood) : 'calm'}
               />
             ))}
             {hint && hint.path.slice(0, -1).map((point, index) => {
@@ -467,28 +668,43 @@ function App() {
               <strong className="move-count" aria-live="polite">{moveCount}</strong>
             </div>
             <button type="button" className="reset-button" onClick={resetGame}
-              disabled={draggingId !== null} aria-label="Restart game">↻ Restart</button>
+              disabled={draggingId !== null || weatherBusy} aria-label="Restart game">↻ Restart</button>
           </div>
 
           <div className="solution-actions">
-            <button type="button" className="solution-button primary-button"
+            {adventure ? (
+              <div className={'crane-card' + (offer ? ' crane-arrival' : '')}>
+                <img src={crane} alt="" draggable={false} />
+                <div>
+                  <strong>{offer ? 'Need a hand?' : 'Crane companion'}</strong>
+                  <button type="button" className="crane-button" onClick={hint ? stopSolution : () => requestSolution(false)}
+                    aria-pressed={Boolean(hint)} disabled={won || pending || autoSolving || draggingId !== null || weatherBusy}>
+                    {hint ? 'Hide help (' + adviceLeft + ')' : 'Show 4 moves'}
+                  </button>
+                  {offer && !hint && <button className="crane-dismiss" type="button" onClick={() => setOffer(false)}>Not now</button>}
+                </div>
+              </div>
+            ) : <button type="button" className="solution-button primary-button"
               onClick={hint ? stopSolution : () => requestSolution(false)}
               aria-pressed={Boolean(hint)}
               disabled={won || pending || autoSolving || draggingId !== null}>
               {hint ? 'Hide hint' : 'Hint'} <span aria-hidden="true">{hint ? '×' : '→'}</span>
-            </button>
+            </button>}
             {pending || autoSolving ? (
               <button type="button" className="solution-button stop-button"
                 onClick={stopSolution}>Stop <span aria-hidden="true">■</span></button>
             ) : (
               <button type="button" className="solution-button"
                 onClick={() => requestSolution(true)}
-                disabled={won || draggingId !== null}>
+                disabled={won || draggingId !== null || weatherBusy}>
                 Auto-solve <span aria-hidden="true">▶</span>
               </button>
             )}
           </div>
 
+          {adventure && won && <div className="victory-picture"><img src={homeScene} alt="Panda reunites with family at home in the sunshine." /><strong>Home at last!</strong></div>}
+          {adventure && eventText && <p className="adventure-event" role="status">{eventText}</p>}
+          {adventure && <div className="sky-status" aria-label="Forest weather"><span aria-hidden="true">{weatherBusy ? '〰' : sky === 'sunny' ? '☀' : sky === 'clearing' ? '◑' : '☁'}</span> {weatherBusy ? 'Storm' : sky === 'sunny' ? 'Clear skies' : sky === 'clearing' ? 'Clouds are clearing' : 'Cloudy skies'}</div>}
           <div className="status-area" aria-live="polite">
             {won ? <p className="animation-status won-status">Panda is home! <span aria-hidden="true">✓</span></p>
               : pending ? <p className="animation-status">Calculating solution…</p>
@@ -500,7 +716,7 @@ function App() {
                   <span className="remaining">{solution.length} moves remaining</span>
                 </p>
               ) : message ? <p className="animation-status">{message}</p>
-              : <p className="play-instruction">Drag one block at a time. Need a hand? Try a hint.</p>}
+              : <p className="play-instruction">{adventure ? 'Clear the path. Watch the weather!' : 'Drag one block at a time. Need a hand? Try a hint.'}</p>}
           </div>
         </section>
       </div>

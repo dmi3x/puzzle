@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "tsc --target ES2020 --module ESNext --moduleResolution bundler --skipLibCheck --strict --outDir .solver-test src/solver.ts && node --test tests/solver.test.mjs"
+    "test": "tsc --target ES2020 --module ESNext --moduleResolution bundler --skipLibCheck --strict --outDir .solver-test src/solver.ts src/adventure.ts && node --test tests/*.test.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
