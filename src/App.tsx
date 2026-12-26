@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
 import './App.css'
 import StoryIntro from './StoryIntro'
+import TheatreLayers from './TheatreLayers'
 import { H, V, HV, PANDA_ID, initialPieces } from './solver'
 import type { GridPiece, Move, PieceConfig, SolverResponse } from './solver'
 
@@ -154,7 +155,6 @@ function App() {
 
   const dragStartRef = useRef<{ x: number; y: number; startPos: PiecePosition; currentPos: PiecePosition } | null>(null)
   const gameRef = useRef<HTMLDivElement>(null)
-  const forestRef = useRef<HTMLDivElement>(null)
   const maxZIndexRef = useRef(initialPieces.length)
 
   const panda = positions.get(PANDA_ID)!
@@ -255,17 +255,6 @@ function App() {
     }, autoStep === 0 ? 310 : 145)
     return () => window.clearTimeout(timer)
   }, [autoSolving, solution, autoStep])
-
-  useEffect(() => {
-    if (showIntro || draggingId !== null || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const move = (event: PointerEvent) => {
-      if (event.pointerType !== 'mouse') return
-      forestRef.current?.style.setProperty('--forest-x', `${(event.clientX / window.innerWidth - .5) * 12}px`)
-      forestRef.current?.style.setProperty('--forest-y', `${(event.clientY / window.innerHeight - .5) * 8}px`)
-    }
-    window.addEventListener('pointermove', move, { passive: true })
-    return () => window.removeEventListener('pointermove', move)
-  }, [showIntro, draggingId])
 
   const getPieceConfig = useCallback((id: number) => {
     return initialPieces.find((p) => p.id === id)!
@@ -422,11 +411,13 @@ function App() {
 
   return (
     <>
-    <div className="forest-background" ref={forestRef} aria-hidden="true" />
+    <div className="forest-background" aria-hidden="true">
+      <TheatreLayers mode="game" />
+    </div>
     <main className="puzzle-page game-reveal">
       <header className="page-heading">
         <h1>Panda’s <span>Way Home</span></h1>
-        <p>Fallen bamboo blocks the way home. Help the little panda clear a path down the hill.</p>
+        <p>Clear the bamboo. Help Panda get home.</p>
       </header>
 
       <div className="play-layout">
