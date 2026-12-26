@@ -220,6 +220,7 @@ try {
       await target.waitFor({ state: 'detached' })
       await page.locator('.crane-card').waitFor({ state: 'detached' })
     }
+    if (turn === 8) await page.locator('.panda-happy').waitFor()
     if (turn === 7) {
       await page.locator('.board-lightning').waitFor()
       await page.locator('.lightning-marked').first().waitFor()
@@ -229,17 +230,34 @@ try {
       assert.ok(cloudOpacity > 0 && cloudOpacity < 1, 'lightning must not replace settled weather')
     }
   }
-  await page.getByText('A powerful gust!', { exact: false }).waitFor()
+  await page.locator('.board-wind-strong').waitFor()
+  assert.equal(await page.locator('.wind-caption').textContent(), 'A powerful gust!')
+  assert.equal(await page.locator('.wind-ribbon').count(), 4)
   await page.getByText('The gust has passed.', { exact: false }).waitFor({ timeout: 10000 })
   assert.deepEqual(await getPositions(), adventurePositions[14], 'storm must exactly reverse last two moves')
   assert.equal(await page.locator('.move-count').textContent(), '16')
+  await page.waitForFunction(() => Math.abs(Number(document.querySelector('.weather-backdrop').style.opacity) - Math.pow((67 / 81 - .18) / .82, .72)) < .001)
+  // A regained step after a storm is still positive progress, even if the historical best was better.
+  const recoveredMove = optimal[14]
+  const recoveredPiece = await page.locator('[data-piece-id="' + recoveredMove.id + '"]').boundingBox()
+  assert.ok(recoveredPiece)
+  const rx = recoveredPiece.x + recoveredPiece.width / 2, ry = recoveredPiece.y + recoveredPiece.height / 2
+  await page.mouse.move(rx, ry)
+  await page.mouse.down()
+  for (const point of recoveredMove.path) await page.mouse.move(rx + (point.col - recoveredMove.fromCol) * 86, ry + (point.row - recoveredMove.fromRow) * 86, { steps: 8 })
+  await page.mouse.up()
+  await page.locator('.panda-happy').waitFor()
+  const recoveredPositions = await getPositions()
   await page.getByRole('button', { name: 'Classic', exact: true }).click()
-  assert.deepEqual(await getPositions(), adventurePositions[14], 'switching mode preserves board')
+  assert.deepEqual(await getPositions(), recoveredPositions, 'switching mode preserves board')
   assert.equal(await page.locator('.crane-card').count(), 0)
   await page.getByRole('button', { name: 'Adventure', exact: true }).click()
   await page.getByRole('button', { name: /Auto-solve/ }).click()
   await page.getByText('Panda is home!', { exact: false }).waitFor({ timeout: 60000 })
   await page.getByText('Home at last!', { exact: true }).waitFor()
+  assert.equal(await page.locator('.finale-frame').count(), 1)
+  assert.equal(await page.locator('#game').count(), 0)
+  await page.getByRole('button', { name: 'Back to board' }).click()
   await page.getByText('Clear skies', { exact: false }).waitFor()
   assert.equal(await weather.evaluate(el => Number(el.style.opacity)), 0)
   assert.equal(await cloudField.evaluate(el => Number(el.style.opacity)), 0)
