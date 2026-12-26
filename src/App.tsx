@@ -57,6 +57,21 @@ function isIntersect(
   return !(bLeft >= aRight || bRight <= aLeft || bTop >= aBottom || bBottom <= aTop)
 }
 
+function PandaMark() {
+  return (
+    <span className="panda-mark" aria-hidden="true">
+      <span className="panda-ear panda-ear-left" />
+      <span className="panda-ear panda-ear-right" />
+      <span className="panda-face">
+        <span className="panda-eye panda-eye-left" />
+        <span className="panda-eye panda-eye-right" />
+        <span className="panda-nose" />
+        <span className="panda-mouth" />
+      </span>
+    </span>
+  )
+}
+
 interface PieceProps {
   config: PieceConfig
   position: PiecePosition
@@ -88,7 +103,7 @@ function Piece({ config, position, onDragStart, zIndex, highlighted }: PieceProp
       onMouseDown={handleMouseDown}
       onTouchStart={handleTouchStart}
     >
-      <span className="text">{config.text}</span>
+      {config.id === PANDA_ID && <PandaMark />}
     </div>
   )
 }
@@ -102,6 +117,7 @@ function App() {
     return map
   })
 
+  const [moveCount, setMoveCount] = useState(0)
   const [solution, setSolution] = useState<Move[]>([])
   const [pending, setPending] = useState(false)
   const [autoSolving, setAutoSolving] = useState(false)
@@ -136,6 +152,16 @@ function App() {
   }, [])
 
   useEffect(() => () => workerRef.current?.terminate(), [])
+
+  const resetGame = () => {
+    stopSolution()
+    dragStartRef.current = null
+    setDraggingId(null)
+    setMoveCount(0)
+    setPositions(new Map(initialPieces.map(piece => [
+      piece.id, calculatePosition(piece.row, piece.col, piece.type),
+    ])))
+  }
 
   const requestSolution = (auto: boolean) => {
     if (pending || autoSolving || draggingId !== null || won) return
@@ -191,6 +217,7 @@ function App() {
       return next
     })
     setSolution(prev => prev.slice(1))
+    setMoveCount(prev => prev + 1)
   }, [])
 
   useEffect(() => {
@@ -307,8 +334,11 @@ function App() {
         clientY = e.clientY
       }
 
-      const deltaX = clientX - dragStartRef.current.x
-      const deltaY = clientY - dragStartRef.current.y
+      // Visual zoom on compact screens must not change grid coordinates.
+      const game = gameRef.current
+      const scale = game.getBoundingClientRect().width / game.offsetWidth
+      const deltaX = (clientX - dragStartRef.current.x) / scale
+      const deltaY = (clientY - dragStartRef.current.y) / scale
 
       const piece = getPieceConfig(draggingId)
       const currentPos = positions.get(draggingId)!
@@ -324,9 +354,8 @@ function App() {
         }
       }
 
-      const gameRect = gameRef.current.getBoundingClientRect()
-      const gameWidth = gameRect.width - BORDER * 2
-      const gameHeight = gameRect.height - BORDER * 2
+      const gameWidth = game.clientWidth
+      const gameHeight = game.clientHeight
 
       const maxGridIndexX = Math.floor((gameWidth - GRID_OFFSET - currentPos.width) / GRID_SIZE)
       const maxGridIndexY = Math.floor((gameHeight - GRID_OFFSET - currentPos.height) / GRID_SIZE)
@@ -371,6 +400,7 @@ function App() {
       const current = positions.get(draggingId)!
       const start = dragStartRef.current.startPos
       if (current.top !== start.top || current.left !== start.left) {
+        setMoveCount(prev => prev + 1)
         const nextMove = solution[0]
         if (nextMove?.id === draggingId &&
           current.top === GRID_OFFSET + (nextMove.row - 1) * GRID_SIZE &&
@@ -404,64 +434,93 @@ function App() {
   }, [draggingId, handleDragMove, handleDragEnd])
 
   return (
-    <>
-      <h1>Help the panda get down</h1>
-      <div id="game" ref={gameRef}>
-        {initialPieces.map((piece) => (
-          <Piece
-            key={piece.id}
-            config={piece}
-            position={positions.get(piece.id)!}
-            onDragStart={handleDragStart}
-            zIndex={zIndices.get(piece.id) || 0}
-            highlighted={hint?.id === piece.id}
-          />
-        ))}
-        {hint && (
-          <div
-            className="hint-target"
-            aria-hidden="true"
-            style={{
-              ...calculatePosition(hint.row, hint.col, getPieceConfig(hint.id).type),
-              zIndex: maxZIndexRef.current + 1,
-            }}
-          />
-        )}
-      </div>
-      <div className="solution-container">
-        <div className="solution-actions">
-          <button className="solution-button" onClick={() => requestSolution(false)}
-            disabled={won || pending || autoSolving || draggingId !== null}>
-            💡 Hint
-          </button>
-          <button className="solution-button" onClick={() => requestSolution(true)}
-            disabled={won || pending || autoSolving || draggingId !== null}>
-            ▶ Auto-solve
-          </button>
-          {(pending || autoSolving) && (
-            <button className="solution-button stop-button" onClick={stopSolution}>Stop</button>
-          )}
-          {hint && (
-            <button className="solution-button" onClick={() => applyMove(hint)}
-              disabled={draggingId !== null}>Apply hint</button>
-          )}
+    <main className="puzzle-page">
+      <header className="page-heading">
+        <h1>Panda <span>Puzzle</span></h1>
+        <p>Slide the yellow blocks to guide the panda to the exit.</p>
+      </header>
+
+      <div className="play-layout">
+        <div className="toy" aria-label="Sliding puzzle board">
+          <div id="game" ref={gameRef} className={draggingId !== null ? 'is-dragging' : ''}>
+            {initialPieces.map((piece) => (
+              <Piece
+                key={piece.id}
+                config={piece}
+                position={positions.get(piece.id)!}
+                onDragStart={handleDragStart}
+                zIndex={zIndices.get(piece.id) || 0}
+                highlighted={hint?.id === piece.id}
+              />
+            ))}
+            {hint && (
+              <div
+                className="hint-target"
+                aria-hidden="true"
+                style={{
+                  ...calculatePosition(hint.row, hint.col, getPieceConfig(hint.id).type),
+                  zIndex: maxZIndexRef.current + 1,
+                }}
+              />
+            )}
+          </div>
+          <div className="exit-marker" aria-label="Goal: bottom center">
+            <span className="exit-arrow" aria-hidden="true">↓</span>
+            <span>EXIT</span>
+          </div>
         </div>
-        <div aria-live="polite">
-          {won ? <p className="animation-status">🐼 You did it!</p>
-            : pending ? <p className="animation-status">Calculating solution…</p>
-            : autoSolving ? <p className="animation-status">{solution.length} moves remaining</p>
-            : hint ? (
-              <p className="animation-status">
-                Move {getPieceConfig(hint.id).text}{' '}
-                {hint.row < hint.fromRow ? '↑ up' : hint.row > hint.fromRow ? '↓ down'
-                  : hint.col < hint.fromCol ? '← left' : '→ right'}{' '}
-                {Math.abs(hint.row - hint.fromRow) + Math.abs(hint.col - hint.fromCol)}
-                {' · '}{solution.length} moves remaining
-              </p>
-            ) : message ? <p className="animation-status">{message}</p> : null}
-        </div>
+
+        <section className="solution-container" aria-label="Puzzle controls">
+          <div className="scorecard">
+            <div>
+              <span className="score-label">Moves</span>
+              <strong className="move-count" aria-live="polite">{moveCount}</strong>
+            </div>
+            <button type="button" className="reset-button" onClick={resetGame}
+              disabled={draggingId !== null} aria-label="Restart game">↻ Restart</button>
+          </div>
+
+          <div className="solution-actions">
+            <button type="button" className="solution-button primary-button"
+              onClick={() => requestSolution(false)}
+              disabled={won || pending || autoSolving || draggingId !== null}>
+              Hint <span aria-hidden="true">→</span>
+            </button>
+            {pending || autoSolving ? (
+              <button type="button" className="solution-button stop-button"
+                onClick={stopSolution}>Stop <span aria-hidden="true">■</span></button>
+            ) : (
+              <button type="button" className="solution-button"
+                onClick={() => requestSolution(true)}
+                disabled={won || draggingId !== null}>
+                Auto-solve <span aria-hidden="true">▶</span>
+              </button>
+            )}
+            {hint && (
+              <button type="button" className="solution-button apply-button"
+                onClick={() => applyMove(hint)}
+                disabled={draggingId !== null}>Apply hint <span aria-hidden="true">↳</span></button>
+            )}
+          </div>
+
+          <div className="status-area" aria-live="polite">
+            {won ? <p className="animation-status won-status">You did it! <span aria-hidden="true">✓</span></p>
+              : pending ? <p className="animation-status">Calculating solution…</p>
+              : autoSolving ? <p className="animation-status">{solution.length} moves remaining</p>
+              : hint ? (
+                <p className="animation-status">
+                  Move {hint.id === PANDA_ID ? 'the panda' : 'the marked block'}{' '}
+                  {hint.row < hint.fromRow ? '↑ up' : hint.row > hint.fromRow ? '↓ down'
+                    : hint.col < hint.fromCol ? '← left' : '→ right'}{' '}
+                  {Math.abs(hint.row - hint.fromRow) + Math.abs(hint.col - hint.fromCol)}
+                  <span className="remaining">{solution.length} moves remaining</span>
+                </p>
+              ) : message ? <p className="animation-status">{message}</p>
+              : <p className="play-instruction">Drag one block at a time. Need a hand? Try a hint.</p>}
+          </div>
+        </section>
       </div>
-    </>
+    </main>
   )
 }
 

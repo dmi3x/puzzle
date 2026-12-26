@@ -14,6 +14,8 @@ jobs:
         with:
           node-version: '20'
       - run: |
+          npm update --package-lock-only --ignore-scripts
+          npm install --save-dev typescript-eslint@8 --package-lock-only --ignore-scripts
           npm audit fix --package-lock-only --ignore-scripts || true
           npm audit --json > /tmp/audit.json || true
           cat /tmp/audit.json
@@ -23,3 +25,5 @@ jobs:
           echo PACKAGE_BEGIN
           cat package.json
           echo PACKAGE_END
+          echo PLAYWRIGHT_VERSION
+          npm view playwright version
