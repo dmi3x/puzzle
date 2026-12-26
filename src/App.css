@@ -682,3 +682,78 @@
 .victory-picture strong { display: block; text-align: center; font: 700 16px Georgia, serif; color: #435d30; padding: 8px; }
 @keyframes home-arrival { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .victory-picture { animation: none; } }
+
+/* Continuous adventure weather: two aligned landscape plates, plus permanent
+   drifting cloud and rain layers whose opacity follows the solved distance. */
+.forest-background[class*="sky-"]::before { animation: none; }
+.weather-backdrop {
+  position: absolute; inset: -14px; z-index: 1;
+  background: url('./assets/panda-backdrop-storm.webp') center bottom / cover no-repeat;
+  transition: opacity 2.2s ease-in-out; pointer-events: none;
+}
+.weather-cloud-field {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  transition: opacity 2.2s ease-in-out;
+}
+.weather-cloud-field .storm-cloud-far {
+  top: -19%; left: -20%; width: 95%; opacity: .42;
+  animation: weather-cloud-drift 65s linear infinite alternate;
+}
+.weather-cloud-field .storm-cloud-near {
+  top: -22%; left: 32%; width: 90%; opacity: .50;
+  animation: weather-cloud-drift 46s linear -12s infinite alternate-reverse;
+}
+@keyframes weather-cloud-drift {
+  from { transform: translateX(-8%) translateY(-2%); }
+  to { transform: translateX(10%) translateY(3%); }
+}
+.weather-rain { transition: opacity 2.2s ease-in-out; }
+.sky-cloudy + .puzzle-page .page-heading h1,
+.sky-cloudy + .puzzle-page .page-heading h1 span,
+.sky-clearing + .puzzle-page .page-heading h1,
+.sky-clearing + .puzzle-page .page-heading h1 span {
+  color: #fff5d5; text-shadow: 0 2px 6px #263724d9;
+}
+.sky-cloudy + .puzzle-page .page-heading p,
+.sky-clearing + .puzzle-page .page-heading p {
+  color: #f9f0da; text-shadow: 0 1px 5px #253c32, 0 1px 3px #253c32;
+}
+.sky-sunny + .puzzle-page .page-heading h1,
+.sky-sunny + .puzzle-page .page-heading h1 span,
+.sky-sunny + .puzzle-page .page-heading p { transition: color .7s ease, text-shadow .7s ease; }
+
+/* An individual branching lightning bolt reaches the tray. One brief local
+   strike, never a repeated whole-screen flash, and no abrupt weather change. */
+.board-lightning {
+  position: absolute; z-index: 60; pointer-events: none; bottom: calc(100% - 25px);
+  height: clamp(150px, 36vh, 360px); width: 104px; left: 53%;
+  filter: drop-shadow(0 0 4px #d4e5ff) drop-shadow(0 0 11px #d4e5ffbb);
+  opacity: 0; animation: bolt-strike .85s ease-out both;
+}
+.board-lightning i, .board-lightning b {
+  position: absolute; inset: 0; display: block; background: #fff9d6;
+}
+.board-lightning i {
+  clip-path: polygon(76% 0, 64% 0, 42% 28%, 57% 29%, 27% 62%, 46% 61%, 17% 100%, 53% 54%, 39% 54%, 71% 21%, 55% 22%);
+}
+.board-lightning b {
+  clip-path: polygon(52% 32%, 55% 34%, 76% 48%, 68% 47%, 90% 70%, 68% 55%, 72% 54%, 45% 36%);
+  opacity: .85;
+}
+@keyframes bolt-strike { 0% { opacity: 0; } 8% { opacity: 1; } 25% { opacity: .9; } 75%, 100% { opacity: 0; } }
+.crane-departure { animation: crane-card-leaving .48s ease both; pointer-events: none; }
+.crane-departure img { animation: crane-fly-away .48s ease-in both; }
+@keyframes crane-card-leaving { from { opacity: 1; } to { opacity: 0; } }
+@keyframes crane-fly-away { from { transform: none; } to { transform: translate(95px,-62px) rotate(14deg); } }
+@media (max-width: 700px) {
+  .forest-background[class*="sky-"] { opacity: .88; }
+  .weather-cloud-field .storm-cloud-far { top: -5%; width: 130%; }
+  .weather-cloud-field .storm-cloud-near { top: -8%; width: 120%; }
+  .solution-actions > .solution-button:only-child { grid-column: 1 / -1; }
+  .board-lightning { height: 190px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .weather-backdrop, .weather-cloud-field, .weather-rain { transition: none; }
+  .board-lightning { display: none; }
+  .crane-departure, .crane-departure img { animation: none; }
+}

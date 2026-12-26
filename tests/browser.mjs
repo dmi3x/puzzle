@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { chromium } from '../.browser-test/node_modules/playwright/index.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
+import { initialPieces, solvePuzzle } from '../.solver-test/solver.js'
 
 const server = spawn(process.execPath, [
   'node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', '4173', '--strictPort',
@@ -165,56 +166,71 @@ try {
   await hideHint.click()
   await target.waitFor({ state: 'detached' })
   assert.equal(await piece.count(), 0)
-  // Adventure has optional four-gesture help, non-destructive lightning and legal storm rollback.
+  // Adventure begins under genuine storm clouds, the crane is not a permanent control.
   await page.setViewportSize({ width: 1000, height: 900 })
   await page.getByRole('button', { name: 'Restart game' }).click()
   await page.getByRole('button', { name: 'Adventure', exact: true }).click()
-  await page.getByRole('button', { name: 'Show 4 moves', exact: true }).waitFor()
+  await page.getByText('Storm clouds', { exact: false }).waitFor()
+  const weather = page.locator('.weather-backdrop')
+  const cloudField = page.locator('.weather-cloud-field')
+  assert.equal(await weather.evaluate(el => Number(el.style.opacity)), 1)
+  assert.equal(await page.locator('.crane-card').count(), 0)
   assert.equal(await hint.count(), 0)
   const blockedPiece = page.locator('[data-piece-id="7"]')
-  for (let n = 0; n < 3; n++) {
-    const rect = await blockedPiece.boundingBox()
-    assert.ok(rect)
-    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
-    await page.mouse.down()
-    await page.mouse.move(rect.x + rect.width / 2 + 86, rect.y + rect.height / 2, { steps: 8 })
-    await page.mouse.up()
+  const provokeCrane = async () => {
+    for (let n = 0; n < 3; n++) {
+      const rect = await blockedPiece.boundingBox()
+      assert.ok(rect)
+      await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(rect.x + rect.width / 2 + 86, rect.y + rect.height / 2, { steps: 8 })
+      await page.mouse.up()
+    }
+    await page.getByText('Need a hand?', { exact: true }).waitFor()
   }
-  await page.getByText('Need a hand?', { exact: true }).waitFor()
+  await provokeCrane()
   await page.getByRole('button', { name: 'Not now', exact: true }).click()
-  assert.equal(await page.locator('.crane-arrival').count(), 0)
+  await page.locator('.crane-card').waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: 'Restart game' }).click()
+  await provokeCrane()
+  await page.getByRole('button', { name: 'Show 4 moves', exact: true }).click()
+  await target.waitFor()
 
+  const optimal = solvePuzzle(initialPieces)
+  assert.ok(optimal)
   const adventurePositions = [await getPositions()]
   for (let turn = 1; turn <= 16; turn++) {
-    if (await target.count() === 0) {
-      await page.getByRole('button', { name: 'Show 4 moves', exact: true }).click()
-      await target.waitFor()
-    }
-    const source = await piece.boundingBox()
-    const destination = await target.boundingBox()
-    const points = await Promise.all((await page.locator('#game .hint-waypoint').all()).map(turn => turn.boundingBox()))
-    assert.ok(source && destination)
-    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+    const move = optimal[turn - 1]
+    const source = await page.locator('[data-piece-id="' + move.id + '"]').boundingBox()
+    assert.ok(source)
+    const x = source.x + source.width / 2, y = source.y + source.height / 2
+    await page.mouse.move(x, y)
     await page.mouse.down()
-    for (const point of [...points, destination]) {
-      assert.ok(point)
-      await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2, { steps: 8 })
+    for (const point of move.path) {
+      await page.mouse.move(x + (point.col - move.fromCol) * 86, y + (point.row - move.fromRow) * 86, { steps: 8 })
     }
     await page.mouse.up()
     assert.equal(Number(await page.locator('.move-count').textContent()), turn)
     adventurePositions.push(await getPositions())
+    if (turn === 1) {
+      await page.waitForFunction(() => Number(document.querySelector('.weather-backdrop').style.opacity) < 1)
+      assert.ok(await weather.evaluate(el => parseFloat(getComputedStyle(el).transitionDuration) > 0))
+    }
     if (turn === 4) {
       await target.waitFor({ state: 'detached' })
-      await page.getByRole('button', { name: 'Show 4 moves', exact: true }).waitFor()
+      await page.locator('.crane-card').waitFor({ state: 'detached' })
     }
     if (turn === 7) {
+      await page.locator('.board-lightning').waitFor()
       await page.locator('.lightning-marked').first().waitFor()
       assert.equal(await page.locator('.lightning-marked').count(), 2)
       assert.deepEqual(await getPositions(), adventurePositions[turn], 'lightning cannot move blocks')
+      const cloudOpacity = await cloudField.evaluate(el => Number(el.style.opacity))
+      assert.ok(cloudOpacity > 0 && cloudOpacity < 1, 'lightning must not replace settled weather')
     }
   }
   await page.getByText('A powerful gust!', { exact: false }).waitFor()
-  await page.getByText('The storm passed.', { exact: false }).waitFor({ timeout: 10000 })
+  await page.getByText('The gust has passed.', { exact: false }).waitFor({ timeout: 10000 })
   assert.deepEqual(await getPositions(), adventurePositions[14], 'storm must exactly reverse last two moves')
   assert.equal(await page.locator('.move-count').textContent(), '16')
   await page.getByRole('button', { name: 'Classic', exact: true }).click()
@@ -225,6 +241,8 @@ try {
   await page.getByText('Panda is home!', { exact: false }).waitFor({ timeout: 60000 })
   await page.getByText('Home at last!', { exact: true }).waitFor()
   await page.getByText('Clear skies', { exact: false }).waitFor()
+  assert.equal(await weather.evaluate(el => Number(el.style.opacity)), 0)
+  assert.equal(await cloudField.evaluate(el => Number(el.style.opacity)), 0)
   assert.deepEqual(errors, [], 'Browser errors')
   console.log('Browser three-scene intro, layered weather, skip and automatic finish, corner drag, turning hints, hidden-hint play, stop, auto-solve and mobile passed.')
 } finally {
