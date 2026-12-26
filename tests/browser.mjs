@@ -176,6 +176,44 @@ try {
   assert.equal(await weather.evaluate(el => Number(el.style.opacity)), 1)
   assert.equal(await page.locator('.crane-card').count(), 0)
   assert.equal(await hint.count(), 0)
+  // Observe every rendered event combination, including departure animations.
+  await page.evaluate(() => {
+    window.eventOverlaps = []
+    const inspect = () => {
+      const shown = [
+        document.querySelector('.crane-card') && 'crane',
+        document.querySelector('.board-lightning, .lightning-marked') && 'lightning',
+        document.querySelector('.board-wind') && 'wind',
+      ].filter(Boolean)
+      if (shown.length > 1) window.eventOverlaps.push(shown)
+    }
+    new MutationObserver(inspect).observe(document.body, { childList: true, subtree: true, attributes: true })
+  })
+  const blockedOnCurrentBoard = async () => {
+    const blocked = await page.locator('#game .item').evaluateAll(elements => {
+      const tiles = elements.map(el => ({
+        id: el.dataset.pieceId, x: (parseInt(el.style.left) - 6) / 86, y: (parseInt(el.style.top) - 6) / 86,
+        w: Math.round(parseInt(el.style.width) / 86), h: Math.round(parseInt(el.style.height) / 86),
+      }))
+      for (const tile of tiles) for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const x = tile.x + dx, y = tile.y + dy
+        if (x < 0 || y < 0 || x + tile.w > 4 || y + tile.h > 5) continue
+        if (tiles.some(other => other.id !== tile.id && x < other.x + other.w && x + tile.w > other.x &&
+          y < other.y + other.h && y + tile.h > other.y)) return { id: tile.id, dx, dy }
+      }
+      return null
+    })
+    assert.ok(blocked)
+    for (let n = 0; n < 3; n++) {
+      const rect = await page.locator('[data-piece-id="' + blocked.id + '"]').boundingBox()
+      assert.ok(rect)
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + blocked.dx * 86, y + blocked.dy * 86, { steps: 8 })
+      await page.mouse.up()
+    }
+  }
   const blockedPiece = page.locator('[data-piece-id="7"]')
   const provokeCrane = async () => {
     for (let n = 0; n < 3; n++) {
@@ -220,7 +258,18 @@ try {
       await target.waitFor({ state: 'detached' })
       await page.locator('.crane-card').waitFor({ state: 'detached' })
     }
-    if (turn === 8) await page.locator('.panda-happy').waitFor()
+    if (turn === 8) {
+      await page.locator('.panda-happy').waitFor()
+      await page.locator('.board-lightning').waitFor({ state: 'detached' })
+    }
+    if (turn === 14) {
+      await page.locator('.lightning-marked').first().waitFor()
+      // The crane's old cooldown has expired, but the live lightning owns the event slot.
+      await blockedOnCurrentBoard()
+      assert.equal(await page.locator('.crane-card').count(), 0)
+      assert.equal(await page.locator('.puzzle-page').getAttribute('data-adventure-event'), 'lightning')
+    }
+    if (turn === 15) await page.locator('.board-lightning').waitFor({ state: 'detached' })
     if (turn === 7) {
       await page.locator('.board-lightning').waitFor()
       await page.locator('.lightning-marked').first().waitFor()
@@ -233,6 +282,7 @@ try {
   await page.locator('.board-wind-strong').waitFor()
   assert.equal(await page.locator('.wind-caption').textContent(), 'A powerful gust!')
   assert.equal(await page.locator('.wind-ribbon').count(), 4)
+  assert.equal(await page.locator('.crane-card, .board-lightning, .lightning-marked').count(), 0)
   await page.getByText('The gust has passed.', { exact: false }).waitFor({ timeout: 10000 })
   assert.deepEqual(await getPositions(), adventurePositions[14], 'storm must exactly reverse last two moves')
   assert.equal(await page.locator('.move-count').textContent(), '16')
@@ -261,6 +311,38 @@ try {
   await page.getByText('Clear skies', { exact: false }).waitFor()
   assert.equal(await weather.evaluate(el => Number(el.style.opacity)), 0)
   assert.equal(await cloudField.evaluate(el => Number(el.style.opacity)), 0)
+  // Start fresh and have the crane active when move 7 normally starts lightning.
+  await page.clock.install()
+  await page.getByRole('button', { name: 'Restart game' }).click()
+  const followMove = async move => {
+    const source = await page.locator('[data-piece-id="' + move.id + '"]').boundingBox()
+    assert.ok(source)
+    const x = source.x + source.width / 2, y = source.y + source.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    for (const point of move.path) await page.mouse.move(x + (point.col - move.fromCol) * 86, y + (point.row - move.fromRow) * 86, { steps: 8 })
+    await page.mouse.up()
+  }
+  for (const move of optimal.slice(0, 6)) await followMove(move)
+  await blockedOnCurrentBoard()
+  await page.getByText('Need a hand?', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Show 4 moves', exact: true }).click()
+  await target.waitFor()
+  await followMove(optimal[6])
+  assert.equal(await page.locator('.puzzle-page').getAttribute('data-adventure-event'), 'crane')
+  assert.equal(await page.locator('.board-lightning, .lightning-marked').count(), 0)
+  // A quiet interval cannot start an ambient gust while help is active.
+  await page.clock.fastForward(27000)
+  assert.equal(await page.locator('.board-wind').count(), 0)
+  await page.getByRole('button', { name: /Hide help/ }).click()
+  await page.clock.fastForward(500)
+  await page.locator('.crane-card').waitFor({ state: 'detached' })
+  // Once crane departure finishes, ambient gusts can resume.
+  await page.clock.fastForward(27000)
+  await page.locator('.board-wind').waitFor()
+  await blockedOnCurrentBoard()
+  assert.equal(await page.locator('.crane-card').count(), 0, 'gust must block arrival of crane')
+  assert.deepEqual(await page.evaluate(() => window.eventOverlaps), [], 'adventure events must never overlap')
   assert.deepEqual(errors, [], 'Browser errors')
   console.log('Browser three-scene intro, layered weather, skip and automatic finish, corner drag, turning hints, hidden-hint play, stop, auto-solve and mobile passed.')
 } finally {
