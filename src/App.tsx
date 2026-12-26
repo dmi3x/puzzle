@@ -4,6 +4,7 @@ import StoryIntro from './StoryIntro'
 import TheatreLayers from './TheatreLayers'
 import stork from './assets/stork-helper.webp'
 import homeScene from './assets/panda-home.webp'
+import bambooPile from './assets/bamboo-pile.webp'
 import { nextSlide, HELP_LENGTH, STORK_INTERVAL } from './adventure'
 import { H, V, HV, PANDA_ID, initialPieces } from './solver'
 import type { GridPiece, Move, PieceConfig, SolverResponse } from './solver'
@@ -507,12 +508,17 @@ function App() {
   const skyDistance = autoSolving ? solution.length : distance
   const severity = won ? 0 : Math.min(1, Math.max(0, (skyDistance ?? 81) / 81))
   const sky = severity > .68 ? 'cloudy' : severity > .18 ? 'clearing' : 'sunny'
+  const stormOpacity = Math.pow(Math.max(0, (severity - .18) / .82), .72)
   const skyLabel = severity > .68 ? 'Storm clouds' : severity > .18 ? 'Clearing skies' : 'Clear skies'
 
   return (
     <>
     <div className={'forest-background sky-' + sky} aria-hidden="true">
-      <div className="weather-backdrop" style={{ opacity: Math.pow(Math.max(0, (severity - .18) / .82), .72) }} />
+      <div className="weather-backdrop" style={{ opacity: stormOpacity }} />
+      <div className="bamboo-obstruction">
+        <img src={bambooPile} alt="" draggable={false}
+          style={{ filter: `brightness(${1 - .27 * stormOpacity}) saturate(${1 - .52 * stormOpacity}) hue-rotate(${15 * stormOpacity}deg)` }} />
+      </div>
       <TheatreLayers mode="game" weather={severity} />
     </div>
     <main className="puzzle-page game-reveal">
